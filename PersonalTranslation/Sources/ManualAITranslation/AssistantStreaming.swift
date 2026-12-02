@@ -12,8 +12,13 @@ struct AssistantSSEParser {
     private var completed = false
     private var terminal = false
     private(set) var text = ""
+    private let permitsTools: Bool
+    private var toolAssembly = AssistantToolAssembly()
+    private(set) var toolRound: AssistantToolRound?
 
-    init(wire: ImportedProtocol) { self.wire = wire }
+    init(wire: ImportedProtocol, permitsTools: Bool = false) {
+        self.wire = wire; self.permitsTools = permitsTools
+    }
     mutating func feed(_ bytes: Data) throws -> [String] {
         total += bytes.count
         guard total <= 1048576 else { throw AssistantFailure.tooLarge }
@@ -75,16 +80,26 @@ struct AssistantSSEParser {
             }
         } else {
             guard !completed, let type = object["type"] as? String else { throw AssistantFailure.protocolViolation }
+            if permitsTools { try toolAssembly.observe(object) }
             switch type {
             case "response.output_text.delta":
                 guard let value = object["delta"] as? String else { throw AssistantFailure.protocolViolation }
                 delta = value
             case "response.completed":
                 guard let response = object["response"] as? [String: Any] else { throw AssistantFailure.protocolViolation }
-                let final = try CodexImportedClient.responseText(JSONSerialization.data(withJSONObject: response))
+                let final: String
+                if permitsTools {
+                    let round = try AssistantToolRound.parse(response)
+                    try toolAssembly.validate(round.calls)
+                    toolRound = round; final = round.text
+                } else {
+                    final = try CodexImportedClient.responseText(JSONSerialization.data(withJSONObject: response))
+                }
                 guard final == text else { throw AssistantFailure.protocolViolation }
                 completed = true
-            case "response.failed", "response.incomplete", "error", "response.refusal.delta", "response.refusal.done", "response.function_call_arguments.delta", "response.function_call_arguments.done":
+            case "response.function_call_arguments.delta", "response.function_call_arguments.done":
+                guard permitsTools else { throw AssistantFailure.incomplete }
+            case "response.failed", "response.incomplete", "error", "response.refusal.delta", "response.refusal.done":
                 throw AssistantFailure.incomplete
             default: break // bounded lifecycle/reasoning metadata is never interpreted as commands
             }
@@ -97,7 +112,7 @@ struct AssistantSSEParser {
     }
     func finish() throws -> String {
         guard line.isEmpty, fields.isEmpty, completed, wire != .chatCompletions || terminal,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AssistantFailure.incomplete }
+              (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (permitsTools && !(toolRound?.calls.isEmpty ?? true))) else { throw AssistantFailure.incomplete }
         return text
     }
 }

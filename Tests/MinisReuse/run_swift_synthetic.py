@@ -13,6 +13,10 @@ enum AssistantFailure: Error, Equatable { case consent, input, contextLimit, pro
 enum ImportedProtocol { case codex, responses, chatCompletions }
 struct ImportedProvider { let wire: ImportedProtocol }
 struct AssistantTurn {}
+enum AssistantReadTool: String, CaseIterable {
+ case getAccountSummary = "get_account_summary", getAppInfo = "get_app_info", getSafeDiagnostics = "get_safe_diagnostics"
+ var displayName: String { rawValue }
+}
 enum TranslationFailure: Error, Equatable {
  case unauthorized, credentialExpired, forbidden, rateLimited, missingKey
  static func checkHTTP(_ status: Int) throws {
@@ -22,6 +26,8 @@ enum TranslationFailure: Error, Equatable {
 // Not exercised by these stream tests; typed auth guidance has separate XCTest coverage.
 struct CodexAuthorizationFailure: Error { let guidance: String }
 enum AssistantRequest {
+ static let instructions = "synthetic only"
+ static func containsSensitiveText(_ text: String) -> Bool { false } // not a privacy-test oracle
  static func make(provider: ImportedProvider, turns: [AssistantTurn], confirmed: Bool) throws -> URLRequest { fatalError("not used") }
 }
 enum CodexImportedClient { static func responseText(_ data: Data) throws -> String { fatalError("responses wire not used") } }
@@ -34,7 +40,7 @@ func XCTAssertNotNil<T>(_ value: T?) { precondition(value != nil, "not-nil asser
 func XCTFail(_ message: String) { fatalError(message) }
 '''
 stream=(src/'AssistantStreaming.swift').read_text().split('struct AssistantURLTransport:')[0]
-units=[src/'MinisAssistantStreamCoalescer.swift',src/'AssistantChatService.swift']
+units=[src/'MinisAssistantStreamCoalescer.swift',src/'AssistantReadOnlyTools.swift',src/'AssistantChatService.swift']
 source=stubs+stream+'\n'.join(p.read_text() for p in units)
 source+=tests.read_text().replace('import XCTest','').replace('@testable import ManualAITranslation','').replace(': XCTestCase {',' {')
 source+='''
