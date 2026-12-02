@@ -1,12 +1,15 @@
 import Foundation
 import zlib
+import ChatGPTTranslation
 
-// Deliberately narrow ZIP reader: exactly settings.json + manifest.json, no extraction to disk.
-// Central/local agreement, CRC, raw deflate EOS and exact sizes are mandatory.
+struct KelivoArchiveError: Error { let reason: SIWCArchiveFailure }
+
+// Bounded in-memory reader. No extraction, symlinks, ZIP64, encryption or multi-disk.
+// Central/local agreement, CRC, raw deflate EOS and exact sizes remain mandatory.
 enum BoundedKelivoZIP {
     static let maximum = 2_097_152
     static func files(_ input: Data) throws -> [String: Data] {
-        guard input.count >= 22, input.count <= maximum else { throw ImportFailure.archive }
+        guard input.count >= 22, input.count <= maximum else { throw KelivoArchiveError(reason: .size) }
         let b = [UInt8](input)
         func u16(_ p: Int) -> Int {
             guard p >= 0, p + 2 <= b.count else { return -1 }
@@ -16,40 +19,83 @@ enum BoundedKelivoZIP {
             guard p >= 0, p + 4 <= b.count else { return -1 }
             return Int(b[p]) | Int(b[p+1]) << 8 | Int(b[p+2]) << 16 | Int(b[p+3]) << 24
         }
-        // No comments, multi-disk or ZIP64. Thus EOCD must be the final 22 bytes.
-        let end = b.count - 22
-        guard u32(end) == 0x06054b50, u16(end+4) == 0, u16(end+6) == 0,
-              u16(end+8) == 2, u16(end+10) == 2, u16(end+20) == 0 else { throw ImportFailure.archive }
+        func fail(_ reason: SIWCArchiveFailure) throws -> Never { throw KelivoArchiveError(reason: reason) }
+        // A ZIP comment is bounded by the format; its contents are never logged.
+        guard let end = stride(from: b.count - 22, through: max(0, b.count - 22 - 65535), by: -1).first(where: {
+            u32($0) == 0x06054b50 && $0 + 22 + u16($0+20) == b.count
+        }) else { try fail(.structure) }
+        guard u16(end+4) == 0, u16(end+6) == 0, u16(end+8) == u16(end+10) else { try fail(.structure) }
+        let count = u16(end+10)
+        guard count != 0xffff, u32(end+16) != 0xffffffff, u32(end+12) != 0xffffffff else { try fail(.zip64) }
+        guard (2...64).contains(count) else { try fail(.member) }
         let central = u32(end+16), centralSize = u32(end+12)
-        guard central + centralSize == end else { throw ImportFailure.archive }
-        var p = central, result: [String: Data] = [:], regions: [(Int, Int)] = [], total = 0
-        for _ in 0..<2 {
-            guard p + 46 <= end, u32(p) == 0x02014b50, u16(p+34) == 0 else { throw ImportFailure.archive }
+        guard central >= 0, central + centralSize == end else { try fail(.structure) }
+        // Ignore well-formed non-ZIP64 extra fields (timestamps, Unicode hints, etc.).
+        func checkExtra(_ start: Int, _ length: Int, _ limit: Int) throws {
+            guard length <= 4096, start >= 0, start+length <= limit else { try fail(.structure) }
+            var at = start
+            while at < start+length {
+                guard at+4 <= start+length else { try fail(.structure) }
+                if u16(at) == 1 { try fail(.zip64) }
+                let next = at+4+u16(at+2)
+                guard next <= start+length else { try fail(.structure) }
+                at = next
+            }
+        }
+        var p = central, result: [String: Data] = [:], names = Set<String>(), regions: [(Int, Int)] = [], total = 0
+        for _ in 0..<count {
+            guard p + 46 <= end, u32(p) == 0x02014b50, u16(p+34) == 0 else { try fail(.structure) }
             let flags = u16(p+8), method = u16(p+10), crc = u32(p+16)
             let packed = u32(p+20), size = u32(p+24), nameSize = u16(p+28)
             let extra = u16(p+30), comment = u16(p+32), local = u32(p+42)
-            guard flags == 0 || flags == 0x800, method == 0 || method == 8,
-                  u16(p+6) <= 20, extra == 0, comment == 0,
-                  size > 0, size <= maximum, packed > 0, size <= packed * 100,
-                  nameSize <= 32, p+46+nameSize+extra+comment <= end else { throw ImportFailure.archive }
+            guard packed != 0xffffffff, size != 0xffffffff, local != 0xffffffff else { try fail(.zip64) }
+            // Kelivo exports version 45 with ordinary 32-bit signed descriptors (no ZIP64).
+            guard (10...45).contains(u16(p+6)) else { try fail(.version) }
+            guard flags & ~0x808 == 0 else { try fail(.flags) }
+            guard method == 0 || (method == 8 && packed > 0) else { try fail(.compression) }
+            guard size >= 0, size <= maximum, packed >= 0, size <= max(1, packed) * 100 else { try fail(.size) }
+            guard (1...256).contains(nameSize), p+46+nameSize+extra+comment <= end else { try fail(.structure) }
+            try checkExtra(p+46+nameSize, extra, end)
             guard let name = String(bytes: b[(p+46)..<(p+46+nameSize)], encoding: .utf8),
-                  ["settings.json", "manifest.json"].contains(name), result[name] == nil else { throw ImportFailure.archive }
+                  !name.hasPrefix("/"), !name.contains("\\"), !name.contains(":"),
+                  !name.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }),
+                  !name.split(separator: "/", omittingEmptySubsequences: false).contains(".."),
+                  !name.split(separator: "/").contains("."), names.insert(name).inserted,
+                  (u32(p+38) >> 16) & 0xf000 != 0xa000 else { try fail(.member) }
+            let directory = name.hasSuffix("/")
+            guard !directory || (size == 0 && packed == 0 && method == 0) else { try fail(.member) }
             guard local >= 0, local+30 <= central, u32(local) == 0x04034b50, u16(local+6) == flags, u16(local+8) == method,
-                  u32(local+14) == crc, u32(local+18) == packed, u32(local+22) == size,
-                  u16(local+26) == nameSize else { throw ImportFailure.archive }
+                  u16(local+26) == nameSize else { try fail(.structure) }
+            let descriptor = flags & 8 != 0
+            if descriptor {
+                guard (u32(local+14) == 0 || u32(local+14) == crc),
+                      (u32(local+18) == 0 || u32(local+18) == packed),
+                      (u32(local+22) == 0 || u32(local+22) == size) else { try fail(.structure) }
+            } else {
+                guard u32(local+14) == crc, u32(local+18) == packed, u32(local+22) == size else { try fail(.structure) }
+            }
             let localExtra = u16(local+28), start = local+30+nameSize+localExtra
-            guard localExtra == 0, u16(local+4) == u16(p+6), local >= 0, start <= central, start+packed <= central,
-                  Array(b[(local+30)..<(local+30+nameSize)]) == Array(name.utf8),
-                  !regions.contains(where: { local < $0.1 && start+packed > $0.0 }) else { throw ImportFailure.archive }
-            regions.append((local,start+packed)); total += size
-            guard total <= maximum else { throw ImportFailure.archive }
+            try checkExtra(local+30+nameSize, localExtra, central)
+            guard u16(local+4) == u16(p+6), start <= central, start+packed <= central,
+                  Array(b[(local+30)..<(local+30+nameSize)]) == Array(name.utf8) else { try fail(.structure) }
+            var stop = start+packed
+            if descriptor {
+                // Both signed and unsigned 32-bit descriptors; CRC can itself equal the signature.
+                let signed = stop+16 <= central && u32(stop) == 0x08074b50 && u32(stop+4) == crc && u32(stop+8) == packed && u32(stop+12) == size
+                let unsigned = stop+12 <= central && u32(stop) == crc && u32(stop+4) == packed && u32(stop+8) == size
+                guard signed || unsigned else { try fail(.descriptor) }
+                stop += signed ? 16 : 12
+            }
+            guard !regions.contains(where: { local < $0.1 && stop > $0.0 }) else { try fail(.structure) }
+            regions.append((local,stop)); total += size
+            guard total <= maximum else { try fail(.size) }
             let compressed = Array(b[start..<(start+packed)])
             let output: [UInt8]
             if method == 0 {
-                guard packed == size else { throw ImportFailure.archive }; output = compressed
+                guard packed == size else { try fail(.compression) }; output = compressed
             } else {
                 var stream = z_stream(), buffer = [UInt8](repeating: 0, count: size+1)
-                guard inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw ImportFailure.archive }
+                guard inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { try fail(.compression) }
                 defer { inflateEnd(&stream) }
                 let status = compressed.withUnsafeBytes { source in
                     buffer.withUnsafeMutableBytes { target -> Int32 in
@@ -60,16 +106,21 @@ enum BoundedKelivoZIP {
                         return inflate(&stream, Z_FINISH)
                     }
                 }
-                guard status == Z_STREAM_END, Int(stream.total_out) == size, Int(stream.total_in) == packed else { throw ImportFailure.archive }
+                guard status == Z_STREAM_END, Int(stream.total_out) == size, Int(stream.total_in) == packed else { try fail(.compression) }
                 output = Array(buffer.prefix(size))
             }
             let actualCRC = output.withUnsafeBytes { crc32(0, $0.bindMemory(to: Bytef.self).baseAddress, uInt(size)) }
-            guard Int(actualCRC) == crc else { throw ImportFailure.archive }
-            result[name] = Data(output); p += 46+nameSize+extra+comment
+            guard Int(actualCRC) == crc else { try fail(.crc) }
+            if ["settings.json", "manifest.json"].contains(name) {
+                guard !directory, result[name] == nil else { try fail(.member) }
+                result[name] = Data(output)
+            }
+            p += 46+nameSize+extra+comment
         }
         let sorted = regions.sorted { $0.0 < $1.0 }
-        guard p == end, sorted[0].0 == 0, sorted[0].1 == sorted[1].0, sorted[1].1 == central,
-              result.count == 2 else { throw ImportFailure.archive }
+        guard p == end, sorted.first?.0 == 0, sorted.last?.1 == central,
+              zip(sorted, sorted.dropFirst()).allSatisfy({ $0.0.1 == $0.1.0 }) else { try fail(.structure) }
+        guard result.count == 2 else { try fail(.member) }
         return result
     }
 }

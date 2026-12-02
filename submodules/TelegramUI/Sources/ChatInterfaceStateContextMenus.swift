@@ -25,7 +25,6 @@ import TelegramNotices
 import ReactionListContextMenuContent
 import TelegramUIPreferences
 import TranslateUI
-import ManualAITranslation
 import DebugSettingsUI
 import ChatPresentationInterfaceState
 import Pasteboard
@@ -1463,28 +1462,6 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     }
                 }
                 
-                let aiSelection = TranslationSelection(
-                    text: messageText,
-                    isSecretChat: message.id.peerId.namespace == Namespaces.Peer.SecretChat,
-                    isProtected: isCopyProtected,
-                    isEphemeral: message.containsSecretMedia || message.minAutoremoveOrClearTimeout != nil || isExpired
-                )
-                if (try? aiSelection.validate()) != nil {
-                    actions.append(.action(ContextMenuActionItem(text: "AI 翻译", icon: { theme in
-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
-                    }, action: { menu, completion in
-                        guard let menu = menu else { completion(.default); return }
-                        menu.dismiss(completion: {
-                            DispatchQueue.main.async {
-                                guard let presenter = interfaceInteraction.chatController(),
-                                      let controller = ManualTranslationPresentation.controller(for: aiSelection) else { return }
-                                // UIKit sheet, not a background translation or Telegram API call.
-                                presenter.present(controller, animated: true, completion: nil)
-                            }
-                        })
-                    })))
-                }
-
                 var showTranslateIfTopical = false
                 if let peer = chatPresentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, !(peer.addressName ?? "").isEmpty {
                     showTranslateIfTopical = true

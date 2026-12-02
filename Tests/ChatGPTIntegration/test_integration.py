@@ -8,12 +8,11 @@ menu = read('submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift'
 page = read('submodules/SettingsUI/Sources/XiaofeijiSettingsController.swift')
 module = 'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/'
 assert 'ChatGPT翻译' not in menu and 'ChatGPTTranslationPresentation.controller' not in menu
-for fact in ['message.id.peerId.namespace == Namespaces.Peer.SecretChat', 'isProtected: isCopyProtected', 'message.containsSecretMedia || message.minAutoremoveOrClearTimeout != nil || isExpired']:
-    assert fact in menu, fact
+assert 'AI 翻译' not in menu and 'ManualTranslationPresentation' not in menu
 assert 'ChatGPTTranslationPresentation.settingsController()' not in page
 assert 'case 33:' not in page
 manual_action = page.split('case 31:', 1)[1].split('default:', 1)[0]
-assert re.search(r'Task\s*\{\s*@MainActor in\s*let controller = UIHostingController\(rootView: NavigationView \{\s*ManualTranslationSettingsView\(\)\s*\}\)\s*context\.sharedContext\.applicationBindings\.presentNativeController\(controller\)\s*\}', manual_action), 'Manual translation settings must be created and presented on the same explicit MainActor'
+assert re.search(r'Task\s*\{\s*@MainActor in\s*let controller = UIHostingController\(rootView: NavigationView \{\s*AIAssistantSettingsView\(\)\s*\}\)\s*context\.sharedContext\.applicationBindings\.presentNativeController\(controller\)\s*\}', manual_action), 'Assistant authorization settings must be created and presented on the same explicit MainActor'
 assert 'presentImpl' not in page, 'unused settings presenter must not be retained'
 assert 'ChatGPT 官方登录与翻译（实验性）' not in page
 for build in ['submodules/SettingsUI/BUILD', 'submodules/TelegramUI/BUILD']:
@@ -57,29 +56,29 @@ print('PASS: retired experimental OAuth settings/menu/lifecycle routes removed; 
 
 manual = read('PersonalTranslation/Sources/ManualAITranslation/Presentation.swift')
 policy = read('PersonalTranslation/Sources/ManualAITranslation/Translation.swift')
-for obsolete in ['Enable manual AI translation', 'Your API key', 'Delete saved key', 'Send selected text', 'AI translation settings', 'Target language']:
-    assert obsolete not in manual
-for required in ['OpenAI 兼容协议', '保存并绑定当前地址', 'API 可能计费', 'TranslationKeychain(endpoint: config.endpoint)', 'isBaseURL: capturedBase', 'pendingEndpoint']:
-    assert required in manual
+for retired in ['ManualTranslationView', 'ManualTranslationSettingsView', 'API 翻译设置', '开启手动外部翻译']:
+    assert retired not in manual
+assert 'AIAssistantSettingsView' in manual and 'ImportedProvidersView()' in manual
+assert '尚未接入' in manual
 for required in ['parts.query == nil', 'parts.user == nil', 'parts.fragment == nil', 'SHA256.hash', 'endpoint.absoluteString', 'kSecAttrAccessibleWhenUnlockedThisDeviceOnly', 'kSecAttrSynchronizable as String: false', 'apiTranslationFailed', 'apiTranslationHTTP']:
     assert required in policy
 assert 'completionHandler(nil)' in policy
 assert 'URLSessionConfiguration.ephemeral' in policy
 assert 'ProviderConfiguration' not in read('PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Translation.swift')
 assert 'ManualAITranslation' not in read('PersonalChatGPTTranslation/Package.swift')
-print('PASS: Chinese API UI, explicit endpoint-bound key save, OpenAI-compatible base URL mode, no credential fallback, fixed diagnostic events')
+print('PASS: retired custom translation UI; assistant credential management, endpoint-bound vault and fixed diagnostics retained')
 
 native = read('submodules/TelegramCore/Sources/TelegramEngine/Messages/Translate.swift')
 assert 'public enum NativeTelegramTranslationPolicy' in native
-assert 'public static var isEnabled: Bool { false }' in native
+assert 'public static var isEnabled: Bool { true }' in native
 assert native.count('guard NativeTelegramTranslationPolicy.isEnabled else { return .fail(.generic) }') == 5
 assert 'if NativeTelegramTranslationPolicy.isEnabled && canTranslate' in menu
 language = read('submodules/SettingsUI/Sources/Language Selection/LocalizationListControllerNode.swift')
 assert 'NativeTelegramTranslationPolicy.isEnabled && (translateButtonAvailable || chatTranslationAvailable)' in language
 assert 'selectLocalization' in language
 assert 'guard NativeTelegramTranslationPolicy.isEnabled else { return .single(nil) }' in read('submodules/TelegramUI/Sources/ChatControllerContentData.swift')
-assert 'ManualTranslationPresentation.controller' in menu and 'ChatGPT翻译' not in menu
-print('PASS: native Telegram translation settings/menu/automatic subscription/engine disabled; language selection and independent AI entry preserved')
+assert 'ManualTranslationPresentation.controller' not in menu and 'ChatGPT翻译' not in menu
+print('PASS: native Telegram translation settings/menu/subscription/engine restored; saved preferences and server eligibility unchanged; external AI translation entry removed')
 wallet = read('submodules/TelegramUI/Components/Wallet/WalletCardComponent/Sources/WalletCardComponent.swift')
 wallet_screen = read('submodules/TelegramUI/Components/Wallet/WalletScreen/Sources/WalletScreen.swift')
 assert 'var balanceText = "余额暂不可用"' in wallet

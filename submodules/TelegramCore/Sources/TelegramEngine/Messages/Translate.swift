@@ -24,7 +24,9 @@ public enum TranslationError {
 }
 
 public enum NativeTelegramTranslationPolicy {
-    public static var isEnabled: Bool { false }
+    // Latest product choice: retain Telegram's own UI, stored preferences and server eligibility.
+    // This does not enable any external AI fallback or restore the retired independent SIWC UI.
+    public static var isEnabled: Bool { true }
 }
 
 public enum TranslationTone: String {

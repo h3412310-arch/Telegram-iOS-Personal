@@ -6,7 +6,18 @@ import ChatGPTTranslation
 public enum TranslationFailure: Error, Equatable {
     case blocked, consentRequired, emptyText, textTooLong, invalidConfiguration
     case missingKey, responseTooLarge, invalidResponse, unauthorized, rateLimited
-    case network, keychain
+    case network, keychain, credentialExpired, forbidden, endpointUnsupported, server
+    static func checkHTTP(_ status: Int) throws {
+        switch status {
+        case 200..<300: return
+        case 401: throw TranslationFailure.unauthorized
+        case 403: throw TranslationFailure.forbidden
+        case 404, 405, 501: throw TranslationFailure.endpointUnsupported
+        case 429: throw TranslationFailure.rateLimited
+        case 500...599: throw TranslationFailure.server
+        default: throw TranslationFailure.network
+        }
+    }
 }
 
 public struct TranslationSelection {
@@ -14,12 +25,18 @@ public struct TranslationSelection {
     public let isSecretChat: Bool
     public let isProtected: Bool
     public let isEphemeral: Bool
-    public init(text: String, isSecretChat: Bool, isProtected: Bool, isEphemeral: Bool) {
+    public let isSensitiveServiceMessage: Bool
+    public init(text: String, isSecretChat: Bool, isProtected: Bool, isEphemeral: Bool, isSensitiveServiceMessage: Bool = false) {
         self.text = text; self.isSecretChat = isSecretChat
         self.isProtected = isProtected; self.isEphemeral = isEphemeral
+        self.isSensitiveServiceMessage = isSensitiveServiceMessage
     }
     public func validate() throws {
-        guard !isSecretChat && !isProtected && !isEphemeral else { throw TranslationFailure.blocked }
+        guard !isSecretChat && !isProtected && !isEphemeral && !isSensitiveServiceMessage else { throw TranslationFailure.blocked }
+        // Defense in depth for obvious copied/forwarded credential notices; never log the text.
+        // This heuristic is not proof that other text is safe; callers must retain source flags.
+        let credentialNotice = #"(?i)(login code|verification code|one[ -]time password|two[ -]step verification|验证码|驗證碼|登录码|登入碼|两步验证|兩步驗證)"#
+        guard text.range(of: credentialNotice, options: .regularExpression) == nil else { throw TranslationFailure.blocked }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TranslationFailure.emptyText }
         guard text.count <= 12_000 && text.utf8.count <= 48_000 else { throw TranslationFailure.textTooLong }
     }
@@ -102,6 +119,10 @@ public struct TranslationProvider {
             case TranslationFailure.consentRequired: failure = .consent
             case TranslationFailure.missingKey: failure = .missingKey
             case TranslationFailure.unauthorized: failure = .unauthorized
+            case TranslationFailure.forbidden: failure = .forbidden
+            case TranslationFailure.credentialExpired: failure = .expiredCredential
+            case TranslationFailure.endpointUnsupported: failure = .endpointUnsupported
+            case TranslationFailure.server: failure = .server
             case TranslationFailure.rateLimited: failure = .rateLimited
             case TranslationFailure.responseTooLarge: failure = .tooLarge
             case TranslationFailure.invalidResponse: failure = .schema
@@ -110,6 +131,11 @@ public struct TranslationProvider {
             log.record(.apiTranslationFailed, apiFailure: failure)
             throw error
         }
+    }
+    private func logRequest(_ request: URLRequest) {
+        ChatGPTServices.authorization.diagnostics.record(.importedRequest, importedProtocol: .chatCompletions,
+            authKind: .apiKeyBearer, endpointClass: .compatibleChat,
+            authorizationPresent: request.value(forHTTPHeaderField: "Authorization") != nil, accountPresent: false)
     }
     private func performTranslation(_ selection: TranslationSelection, configuration: ProviderConfiguration,
                                     apiKey: String, confirmed: Bool) async throws -> String {
@@ -130,13 +156,12 @@ public struct TranslationProvider {
             ], "stream": false
         ])
         do {
+            logRequest(request)
             let (data, status) = try await transport.send(request, maximumBytes: 262_144)
             ChatGPTServices.authorization.diagnostics.record(.apiTranslationHTTP, http: status)
             try Task.checkCancellation()
             guard data.count <= 262_144 else { throw TranslationFailure.responseTooLarge }
-            if status == 401 || status == 403 { throw TranslationFailure.unauthorized }
-            if status == 429 { throw TranslationFailure.rateLimited }
-            guard (200..<300).contains(status) else { throw TranslationFailure.network }
+            try TranslationFailure.checkHTTP(status)
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = object["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any],

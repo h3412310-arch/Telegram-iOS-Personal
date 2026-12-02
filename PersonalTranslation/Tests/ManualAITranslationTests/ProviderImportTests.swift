@@ -114,6 +114,61 @@ final class ProviderImportTests: XCTestCase {
         XCTAssertEqual(p.providers[1].metadata.wire, .responses)
         XCTAssertEqual(p.providers[4].metadata.selectedModel, "synthetic-model") // harmless presentation remains usable
     }
+    func testDescriptor45AndExtraEntriesAreSafeKelivoVariants() throws {
+        for encoded in [SyntheticImportFixtures.descriptor45, SyntheticImportFixtures.extendedZIP] {
+            let bytes = try XCTUnwrap(Data(base64Encoded: encoded))
+            XCTAssertEqual(try BoundedKelivoZIP.files(bytes).count, 2)
+            XCTAssertEqual(try ProviderImport.parse(bytes, zip: true).providers.count, 3)
+        }
+        for (encoded, reason) in [(SyntheticImportFixtures.badDescriptor, SIWCArchiveFailure.descriptor),
+                                  (SyntheticImportFixtures.badCRC, .crc), (SyntheticImportFixtures.zip64Sentinel, .zip64)] {
+            XCTAssertThrowsError(try BoundedKelivoZIP.files(XCTUnwrap(Data(base64Encoded: encoded)))) {
+                XCTAssertEqual(($0 as? KelivoArchiveError)?.reason, reason)
+            }
+        }
+    }
+    func testKnownExpiredAccessSendsNothingButExplicitRefreshCanRecover() async throws {
+        let p = provider(), mock = ImportedMock(); defer { try? ImportedVault.item(p).clear() }
+        var old = secret; old.expiresAt = Date(timeIntervalSince1970: 1)
+        try ImportedVault.save(old, provider: p)
+        let client = CodexImportedClient(transport: mock)
+        do { _ = try await client.models(p, confirmed: true); XCTFail("expired") }
+        catch { XCTAssertEqual(error as? TranslationFailure, .credentialExpired) }
+        XCTAssertTrue(mock.requests.isEmpty)
+        mock.status = 401; mock.payload = Data("synthetic-private-error".utf8)
+        do { try await client.refresh(p, confirmed: true); XCTFail("401") }
+        catch { XCTAssertEqual(error as? TranslationFailure, .unauthorized) }
+        XCTAssertEqual(mock.requests.count, 1)
+        XCTAssertEqual(try ImportedVault.read(p).access, old.access)
+        XCTAssertEqual(try ImportedVault.read(p).expiresAt, old.expiresAt)
+        mock.status = 200
+        mock.payload = try json(["access_token": "synthetic-new-access", "expires_in": 3600, "token_type": "Bearer"])
+        try await client.refresh(p, confirmed: true)
+        XCTAssertTrue(try XCTUnwrap(ImportedVault.read(p).expiresAt) > Date())
+        XCTAssertEqual(try ImportedVault.read(p).refresh, old.refresh)
+        let logs = ChatGPTServices.authorization.diagnostics.snapshot()
+        XCTAssertTrue(logs.contains("endpoint_class=oauth_refresh"))
+        XCTAssertTrue(logs.contains("auth_kind=oauth_refresh_grant"))
+        XCTAssertTrue(logs.contains("safe_error=authentication_required"))
+        for value in [old.access, "synthetic-private-error", "synthetic-new-access"] { XCTAssertFalse(logs.contains(value)) }
+    }
+    func testMissingAccountIsNotSentAndHTTPClassesDoNotCollapse() async throws {
+        let p = provider(), mock = ImportedMock(); defer { try? ImportedVault.item(p).clear() }
+        var missing = secret; missing.account = nil
+        try ImportedVault.save(missing, provider: p)
+        let client = CodexImportedClient(transport: mock)
+        do { _ = try await client.models(p, confirmed: true); XCTFail("missing account") }
+        catch { XCTAssertEqual(error as? TranslationFailure, .missingKey) }
+        XCTAssertTrue(mock.requests.isEmpty)
+        try ImportedVault.save(secret, provider: p)
+        for (status, expected) in [(401, TranslationFailure.unauthorized), (403, .forbidden), (404, .endpointUnsupported), (429, .rateLimited), (503, .server)] {
+            mock.status = status
+            do { _ = try await client.models(p, confirmed: true); XCTFail("HTTP class") }
+            catch { XCTAssertEqual(error as? TranslationFailure, expected) }
+        }
+        XCTAssertEqual(mock.requests.count, 5) // one attempt each, never replay/fallback
+        XCTAssertEqual(mock.requests[0].value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-access-token")
+    }
     func testVaultIsolationIncludesProviderAndEndpoint() throws {
         let a = provider(), b = provider()
         defer { try? ImportedVault.item(a).clear(); try? ImportedVault.item(b).clear() }
@@ -135,7 +190,7 @@ final class ProviderImportTests: XCTestCase {
         XCTAssertEqual(models, ["synthetic-model"])
         XCTAssertEqual(mock.requests.count, 1)
         let r = try XCTUnwrap(mock.requests.first)
-        XCTAssertEqual(r.url?.absoluteString, ProviderImport.codexBase+"/models?client_version=0.99.0")
+        XCTAssertEqual(r.url?.absoluteString, ProviderImport.codexBase+"/models?client_version="+CodexImportedClient.clientVersion)
         XCTAssertEqual(r.value(forHTTPHeaderField: "ChatGPT-Account-Id"), "synthetic-account")
         mock.payload = try json(["data": [["id": "not-plan-proof"]]])
         do { _ = try await client.models(p, confirmed: true); XCTFail("must reject") } catch {}
@@ -180,6 +235,17 @@ final class ProviderImportTests: XCTestCase {
         do { try await client.refresh(p, confirmed: true); XCTFail("reject") } catch {}
         XCTAssertEqual(mock.requests.count, 2)
         XCTAssertEqual(try ImportedVault.read(p).refresh, "synthetic-next-refresh")
+    }
+    func testRefreshWrongTokenKindDoesNotReplaceStoredCredentials() async throws {
+        let p = provider(), mock = ImportedMock(); defer { try? ImportedVault.item(p).clear() }
+        try ImportedVault.save(secret, provider: p)
+        mock.payload = try json(["access_token": "synthetic-id-token-not-access", "refresh_token": "synthetic-rotated", "token_type": "id_token"])
+        do { try await CodexImportedClient(transport: mock).refresh(p, confirmed: true); XCTFail("wrong token type") }
+        catch { XCTAssertEqual(error as? TranslationFailure, .invalidResponse) }
+        XCTAssertEqual(mock.requests.count, 1)
+        XCTAssertEqual(try ImportedVault.read(p).access, secret.access)
+        XCTAssertEqual(try ImportedVault.read(p).refresh, secret.refresh)
+        XCTAssertFalse(ChatGPTServices.authorization.diagnostics.snapshot().contains("synthetic-id-token-not-access"))
     }
     func testResponsesCompletionAndTruncationAreNotConfused() throws {
         let valid: [String: Any] = ["status": "completed", "output": [["type": "message", "content": [["type": "output_text", "text": "合成译文"]]]]]

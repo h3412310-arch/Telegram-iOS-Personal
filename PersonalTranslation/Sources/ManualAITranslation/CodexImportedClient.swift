@@ -5,6 +5,8 @@ import ChatGPTTranslation
 actor CodexImportedClient {
     static let shared = CodexImportedClient()
     static let clientID = "app_EMoamEEZ73f0CkXaXp7hrann"
+    // Kelivo f622e5f bundled stable contract floor; not the Codex test fixture version/UA.
+    static let clientVersion = "0.169.0"
     private var inFlight = Set<String>()
     private let transport: TranslationTransport
     init(transport: TranslationTransport = EphemeralTranslationTransport()) { self.transport = transport }
@@ -13,6 +15,10 @@ actor CodexImportedClient {
         switch error {
         case is CancellationError: category = .cancelled
         case TranslationFailure.unauthorized: category = .unauthorized
+        case TranslationFailure.credentialExpired: category = .expiredCredential
+        case TranslationFailure.forbidden: category = .forbidden
+        case TranslationFailure.endpointUnsupported: category = .endpointUnsupported
+        case TranslationFailure.server: category = .server
         case TranslationFailure.rateLimited: category = .rateLimited
         case TranslationFailure.missingKey: category = .missingKey
         case TranslationFailure.blocked: category = .blocked
@@ -23,19 +29,24 @@ actor CodexImportedClient {
         }
         ChatGPTServices.authorization.diagnostics.record(.importedOperationFailed, error: error, apiFailure: category)
     }
-    private func checked(_ request: URLRequest, maximum: Int) async throws -> Data {
+    private func checked(_ request: URLRequest, maximum: Int, provider: ImportedProvider, endpoint: SIWCImportedEndpoint) async throws -> Data {
+        let wire = provider.wire
+        ChatGPTServices.authorization.diagnostics.record(.importedRequest,
+            importedProtocol: wire == .codex ? .codex : (wire == .responses ? .responses : .chatCompletions),
+            authKind: endpoint == .oauthRefresh ? .oauthRefreshGrant : (wire == .codex ? .oauthBearer : .apiKeyBearer), endpointClass: endpoint,
+            authorizationPresent: request.value(forHTTPHeaderField: "Authorization") != nil,
+            accountPresent: request.value(forHTTPHeaderField: "ChatGPT-Account-Id") != nil)
         let (data, status) = try await transport.send(request, maximumBytes: maximum)
         ChatGPTServices.authorization.diagnostics.record(.apiTranslationHTTP, http: status)
         try Task.checkCancellation()
         guard data.count <= maximum else { throw TranslationFailure.responseTooLarge }
-        if status == 401 || status == 403 { throw TranslationFailure.unauthorized }
-        if status == 429 { throw TranslationFailure.rateLimited }
-        guard (200..<300).contains(status) else { throw TranslationFailure.network }
+        try TranslationFailure.checkHTTP(status)
         return data
     }
     private func request(_ p: ImportedProvider, suffix: String) throws -> URLRequest {
         guard p.wire == .codex, p.endpoint == ProviderImport.codexBase else { throw TranslationFailure.invalidConfiguration }
         let secret = try ImportedVault.read(p)
+        try secret.validateAccess()
         guard ProviderImport.printable(secret.access), let account = secret.account,
               ProviderImport.printable(account, maximum: 256) else { throw TranslationFailure.missingKey }
         var r = URLRequest(url: URL(string: ProviderImport.codexBase+suffix)!)
@@ -51,8 +62,8 @@ actor CodexImportedClient {
         ChatGPTServices.authorization.diagnostics.record(.importedModelsStart)
         do {
             // Official contract requires client_version; this is our adapter contract version, not a fake Codex UA.
-            let r = try request(p, suffix: "/models?client_version=0.99.0")
-            let data = try await checked(r, maximum: 2_097_152)
+            let r = try request(p, suffix: "/models?client_version=\(Self.clientVersion)")
+            let data = try await checked(r, maximum: 2_097_152, provider: p, endpoint: .codexModels)
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let values = object["models"] as? [[String: Any]], values.count <= 1024 else { throw TranslationFailure.invalidResponse }
             var seen = Set<String>(), output: [String] = []
@@ -78,7 +89,7 @@ actor CodexImportedClient {
             var r = URLRequest(url: URL(string: "https://auth.openai.com/oauth/token")!)
             r.httpMethod = "POST"; r.setValue("application/json", forHTTPHeaderField: "Content-Type")
             r.httpBody = try JSONSerialization.data(withJSONObject: ["grant_type": "refresh_token", "client_id": Self.clientID, "refresh_token": refresh])
-            let data = try await checked(r, maximum: 131072)
+            let data = try await checked(r, maximum: 131072, provider: p, endpoint: .oauthRefresh)
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let access = object["access_token"] as? String, ProviderImport.printable(access) else { throw TranslationFailure.invalidResponse }
             if let value = object["refresh_token"] {
@@ -86,6 +97,15 @@ actor CodexImportedClient {
                 secret.refresh = next
             }
             // Never derive identity or a new authority from unverified id_token claims.
+            // A replacement token must not inherit the old token's expiry. Unknown stays unknown.
+            secret.expiresAt = nil
+            if let value = object["expires_in"] {
+                guard let seconds = value as? Double, seconds.isFinite, seconds > 0, seconds <= 31_536_000 else { throw TranslationFailure.invalidResponse }
+                secret.expiresAt = Date().addingTimeInterval(seconds)
+            }
+            if let value = object["token_type"] {
+                guard let kind = value as? String, kind.lowercased() == "bearer" else { throw TranslationFailure.invalidResponse }
+            }
             secret.access = access
             try ImportedVault.save(secret, provider: p)
             ChatGPTServices.authorization.diagnostics.record(.importedRefreshSaved)
@@ -121,7 +141,7 @@ actor CodexImportedClient {
                     "input": [["role": "user", "content": [["type": "input_text", "text": selection.text]]]],
                     "tools": [], "parallel_tool_calls": false, "store": false, "stream": p.wire == .codex
                 ])
-                let data = try await checked(r, maximum: 1_048_576)
+                let data = try await checked(r, maximum: 1_048_576, provider: p, endpoint: p.wire == .codex ? .codexResponses : .compatibleResponses)
                 if p.wire == .codex { result = try ResponsesSSE.translation(data) }
                 else { result = try Self.responseText(data) }
             }

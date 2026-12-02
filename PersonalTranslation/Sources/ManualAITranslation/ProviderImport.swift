@@ -12,6 +12,16 @@ public enum ImportSkip: String, CaseIterable {
     case invalidEndpoint = "地址、凭据或字段结构不受支持"
     case disabled = "供应商已停用"
     case modelRouting = "模型别名、协议或自定义请求覆盖暂不支持"
+    var diagnostic: SIWCImportSkipReason {
+        switch self {
+        case .nativeProtocol: return .nativeProtocol
+        case .unknownOAuth: return .unknownOAuth
+        case .customRouting: return .customRouting
+        case .invalidEndpoint: return .invalidEndpoint
+        case .disabled: return .disabled
+        case .modelRouting: return .modelRouting
+        }
+    }
 }
 public struct ImportedProvider: Codable, Identifiable, Equatable {
     public let id: String
@@ -26,6 +36,11 @@ struct ImportedSecret: Codable {
     var access: String
     var refresh: String?
     var account: String?
+    // Local expiry metadata is only a conservative no-send safeguard, never identity/eligibility proof.
+    var expiresAt: Date? = nil
+    func validateAccess(now: Date = Date()) throws {
+        if let expiresAt, expiresAt <= now.addingTimeInterval(30) { throw TranslationFailure.credentialExpired }
+    }
 }
 struct PendingProvider {
     let metadata: ImportedProvider
@@ -140,8 +155,17 @@ enum ProviderImport {
                   let refresh = credentials["refreshToken"] as? String, printable(refresh),
                   let account = credentials["accountId"] as? String, printable(account, maximum: 256)
             else { try reject(.invalidEndpoint) }
+            var expiry: Date?
+            if let value = credentials["expiresAt"] {
+                guard let string = value as? String else { try reject(.invalidEndpoint) }
+                let formatter = ISO8601DateFormatter()
+                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                expiry = formatter.date(from: string)
+                if expiry == nil { formatter.formatOptions = [.withInternetDateTime]; expiry = formatter.date(from: string) }
+                guard expiry != nil else { try reject(.invalidEndpoint) }
+            }
             return pending(name: "供应商 \(ordinal) · Codex", endpoint: codexBase, wire: .codex, models: models,
-                           secret: ImportedSecret(access: access, refresh: refresh, account: account))
+                           secret: ImportedSecret(access: access, refresh: refresh, account: account, expiresAt: expiry))
         }
         // An unlabelled OAuth credential is not an API key and must not be guessed.
         if nonempty("oauthCredentials") { try reject(.unknownOAuth) }

@@ -11,19 +11,25 @@ public enum ChatGPTServices {
 public enum SIWCWalletFailure: String { case unavailable, network, timeout, invalidData = "invalid_data", engine, http }
 
 public enum SIWCAPITranslationFailure: String {
-    case cancelled, blocked, consent, missingKey = "missing_key", unauthorized, rateLimited = "rate_limited", tooLarge = "too_large", schema, networkOrConfiguration = "network_or_configuration"
+    case cancelled, blocked, consent, missingKey = "missing_key", unauthorized, expiredCredential = "expired_credential", forbidden, endpointUnsupported = "endpoint_unsupported", server, rateLimited = "rate_limited", tooLarge = "too_large", schema, networkOrConfiguration = "network_or_configuration"
 }
 
 public enum SIWCProviderImportFailure: String, Error {
     case selection, read, size, archive, schema, unsupported, storage
 }
 
+public enum SIWCArchiveFailure: String { case member, version, zip64, flags, compression, size, structure, descriptor, crc }
+public enum SIWCImportedProtocol: String { case codex, responses, chatCompletions = "chat_completions" }
+public enum SIWCImportedAuth: String { case oauthBearer = "oauth_bearer", oauthRefreshGrant = "oauth_refresh_grant", apiKeyBearer = "api_key_bearer" }
+public enum SIWCImportedEndpoint: String { case codexModels = "codex_models", codexResponses = "codex_responses", oauthRefresh = "oauth_refresh", compatibleChat = "compatible_chat", compatibleResponses = "compatible_responses" }
+public enum SIWCImportSkipReason: String { case nativeProtocol = "native_protocol", unknownOAuth = "unknown_oauth", customRouting = "custom_routing", invalidEndpoint = "invalid_endpoint", disabled, modelRouting = "model_routing" }
+
 public enum SIWCDeletionEntrySource: Int { case messageDeleteMenu = 1 }
 
 public enum SIWCDiagnosticEvent: String {
     case providerImportPickerPresented, providerImportSelected, providerImportCancelled
     case providerImportReadStart, providerImportReadSucceeded, providerImportParseStart, providerImportCopyCleanupFailed
-    case providerImportPreview, providerImportSaved, providerImportSaveFailed, providerImportRejected
+    case providerImportPreview, providerImportSaved, providerImportSaveFailed, providerImportRejected, providerImportSkipped, importedRequest
     case importedModelsStart, importedModelsParsed, importedRefreshStart, importedRefreshSaved, importedOperationFailed
     case walletBalanceUnknown, walletBalanceLoading, walletBalanceAvailable, walletBalanceStale
     case accountDisconnected, accountIdentityOnly, accountPlanPermission, accountReadFailed
@@ -63,12 +69,34 @@ public final class SIWCDiagnostics {
                        metadata: SIWCResponseMetadata? = nil, pages: Int? = nil, chatType: Int? = nil, deleteMode: Int? = nil,
                        excluded: Int? = nil, examined: Int? = nil,
                        excludedAuthor: Int? = nil, excludedIncoming: Int? = nil, excludedSpecial: Int? = nil,
-                       entrySource: SIWCDeletionEntrySource? = nil, apiFailure: SIWCAPITranslationFailure? = nil, walletFailure: SIWCWalletFailure? = nil, importFailure: SIWCProviderImportFailure? = nil) {
+                       entrySource: SIWCDeletionEntrySource? = nil, apiFailure: SIWCAPITranslationFailure? = nil, walletFailure: SIWCWalletFailure? = nil, importFailure: SIWCProviderImportFailure? = nil,
+                       archiveFailure: SIWCArchiveFailure? = nil, importedProtocol: SIWCImportedProtocol? = nil,
+                       authKind: SIWCImportedAuth? = nil, endpointClass: SIWCImportedEndpoint? = nil,
+                       skipReason: SIWCImportSkipReason? = nil, authorizationPresent: Bool? = nil, accountPresent: Bool? = nil) {
         // No arbitrary error string, domain, userInfo or server message is ever formatted.
         let time = ISO8601DateFormatter().string(from: Date())
         var fields = [time, event.rawValue]
         if let http = http, (100...599).contains(http) { fields.append("http=\(http)") }
-        if let error = error { fields.append("safe_error=\(Self.safeError(error))") }
+        if let error = error {
+            // Cross-module typed API failures must not degrade to NSError/unclassified_failure.
+            let safe = apiFailure.map { failure -> String in
+                switch failure {
+                case .unauthorized: return "authentication_required"
+                case .forbidden: return "permission_or_eligibility_denied"
+                case .endpointUnsupported: return "endpoint_unsupported"
+                case .server: return "server_failure"
+                default: return failure.rawValue
+                }
+            } ?? Self.safeError(error)
+            fields.append("safe_error=\(safe)")
+        }
+        if let archiveFailure { fields.append("archive_reason=\(archiveFailure.rawValue)") }
+        if let importedProtocol { fields.append("protocol=\(importedProtocol.rawValue)") }
+        if let authKind { fields.append("auth_kind=\(authKind.rawValue)") }
+        if let endpointClass { fields.append("endpoint_class=\(endpointClass.rawValue)") }
+        if let skipReason { fields.append("skip_reason=\(skipReason.rawValue)") }
+        if let authorizationPresent { fields.append("authorization_present=\(authorizationPresent ? 1 : 0)") }
+        if let accountPresent { fields.append("account_present=\(accountPresent ? 1 : 0)") }
         if let limit = error as? SIWCResponseLimitError {
             // All fields are numeric or closed enums; never stringify a header or the error.
             if (100...599).contains(limit.http) { fields.append("response_http=\(limit.http)") }
@@ -123,7 +151,10 @@ public final class SIWCDiagnostics {
         No automatic upload or cross-restart persistence. Export uses a user-selected Files destination.
         Earlier events overwritten: \(max(0, sequence - rows.count)).
         No OAuth code/token/cookie/API key, callback URL, identity, body or chat text.
-        Endpoints: official OAuth; models=/v1/models; responses=/v1/responses.
+        Routes: legacy OAuth models/responses are separate from imported Codex and compatible providers.
+        Imported requests use finite protocol/auth_kind/endpoint_class plus header-presence flags; URLs are never logged.
+        oauth_refresh_grant uses a refresh-token body, not Authorization or account headers.
+        Import/schema/local expiry checks never establish remote identity or service eligibility.
         HTTP 401: authentication; 403: permission/eligibility; 404/405/501: endpoint unsupported; 429: limit.
         These statuses do not prove subscription eligibility. No private-cookie or paid-key fallback.
         accountPlanPermission/permissionGranted only confirm local scope names, never endpoint eligibility.

@@ -20,7 +20,7 @@ import ChatGPTTranslation
                     preview = nil; status = ""; importGeneration = UUID(); pickFile = true
                 }.disabled(importing)
                 Text("只在本机解析。导入不等于验证身份或请求可用；未知 OAuth、原生 Anthropic / Gemini / Vertex 不支持。不会上传整个文件或发起测试请求。")
-                Text("支持标准 OpenAI Chat Completions、Responses 及固定官方 Codex。自定义请求头/请求体、代理、多密钥配置会明确跳过；启用模型含别名或模型级协议/请求覆盖也跳过，不会静默改写。模型显示名、推理和工具偏好不移植，仅使用原始模型标识和标准翻译请求。")
+                Text("支持标准 OpenAI Chat Completions、Responses 及固定官方 Codex。自定义请求头/请求体、代理、多密钥配置会明确跳过；启用模型含别名或模型级协议/请求覆盖也跳过，不会静默改写。模型显示名、推理和工具偏好不移植，仅管理原始模型标识。")
             }
             if let pending = preview {
                 Section(header: Text("导入预览（尚未保存）")) {
@@ -36,19 +36,19 @@ import ChatGPTTranslation
                     Button("丢弃预览", role: .cancel) { preview = nil }
                 }
             }
-            Section(header: Text("独立供应商与模型")) {
-                Picker("当前翻译供应商", selection: $active) {
-                    Text("原有手填 API 配置").tag("")
+            Section(header: Text("助手供应商与模型")) {
+                Picker("助手供应商", selection: $active) {
+                    Text("未选择助手供应商").tag("")
                     ForEach(store.providers) { Text($0.name).tag($0.id) }
                 }
                 ForEach(store.providers) { p in
                     NavigationLink(p.name) { ImportedProviderDetail(store: store, provider: p) }
                 }
-                Text("每个供应商分别保存模型选择；不会自动切换、付费兜底、重试或外发聊天历史。API 可能计费，Codex 可能消耗计划额度。")
+                Text("每个助手供应商分别保存模型选择；不会自动切换、付费兜底、重试或外发聊天历史。API 可能计费，Codex 可能消耗计划额度。")
             }
             Section(header: Text("统一安全诊断")) {
                 NavigationLink("查看 / 复制 / 导出诊断日志") { ChatGPTDiagnosticsView(diagnostics: ChatGPTServices.authorization.diagnostics) }
-                Text("导入、模型请求、手动刷新、翻译阶段及 HTTP/固定错误码自动记录；无令牌、声明、网址、身份或正文。导入成功从不标记为请求通过。")
+                Text("导入、模型请求、手动刷新及 HTTP/固定错误码自动记录；无令牌、声明、网址、身份或正文。导入成功从不标记为请求通过。")
             }
             if !status.isEmpty { Text(status) }
         }
@@ -82,6 +82,17 @@ import ChatGPTTranslation
                         case .success(let pending):
                             preview = pending
                             ChatGPTServices.authorization.diagnostics.record(.providerImportPreview, accepted: pending.providers.count, skipped: pending.skipped.values.reduce(0,+))
+                            for reason in ImportSkip.allCases {
+                                if let count = pending.skipped[reason] {
+                                    ChatGPTServices.authorization.diagnostics.record(.providerImportSkipped, skipped: count, skipReason: reason.diagnostic)
+                                }
+                            }
+                            for entry in pending.providers {
+                                let wire = entry.metadata.wire
+                                ChatGPTServices.authorization.diagnostics.record(.providerImportPreview, accepted: 1,
+                                    importedProtocol: wire == .codex ? .codex : (wire == .responses ? .responses : .chatCompletions),
+                                    authKind: wire == .codex ? .oauthBearer : .apiKeyBearer)
+                            }
                             status = pending.providers.isEmpty
                                 ? "文件已解析，但没有受支持的供应商；请查看预览中的跳过原因。未保存凭据。"
                                 : "仅完成本机格式预览；未验证凭据或访问任何供应商。"
@@ -117,7 +128,7 @@ import ChatGPTTranslation
         case .selection: status = "未导入：请选择一个 JSON 或 ZIP 文件。"
         case .read: status = "未导入：无法读取文件。请先在“文件”中下载到本机，再重新选择。"
         case .size: status = "未导入：文件为空或超过 2 MiB 本机导入上限。"
-        case .archive: status = "未导入：ZIP 归档安全检查失败；请使用原始 Kelivo 导出 ZIP。"
+        case .archive: status = "未导入：ZIP 格式暂不兼容或安全检查失败；请查看诊断的 archive_reason。此提示不代表 OAuth 凭据无效。"
         case .schema: status = "未导入：文件结构不是受支持的 auth.json 或 Kelivo 备份。"
         case .unsupported: status = "未导入：此授权格式暂不支持；未猜测 OAuth 类型或保存凭据。"
         case .storage: status = "保存失败，未添加此次供应商列表。"
@@ -201,6 +212,10 @@ enum ProviderImportFileReader {
             diagnostics.record(.providerImportReadSucceeded)
             diagnostics.record(.providerImportParseStart)
             do { return .success(try ProviderImport.parse(data, zip: url.pathExtension.lowercased() == "zip")) }
+            catch let failure as KelivoArchiveError {
+                diagnostics.record(.providerImportRejected, importFailure: .archive, archiveFailure: failure.reason)
+                return .failure(.archive)
+            }
             catch ImportFailure.archive { return .failure(.archive) }
             catch ImportFailure.unsupported { return .failure(.unsupported) }
             catch { return .failure(.schema) }
@@ -253,7 +268,7 @@ enum ProviderImportFileReader {
         .alert("向官方刷新此凭据？", isPresented: $confirmRefresh) {
             Button("取消", role: .cancel) {}
             Button("确认刷新一次") { run(refresh: true) }
-        } message: { Text("只连接 auth.openai.com；可能轮换刷新令牌。不会自动重试或发送翻译。") }
+        } message: { Text("只连接 auth.openai.com；可能轮换刷新令牌。不会自动重试或发送聊天内容。") }
         .onDisappear { operation?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in operation?.cancel() }
     }
@@ -267,9 +282,13 @@ enum ProviderImportFileReader {
                 } else {
                     let models = try await CodexImportedClient.shared.models(provider, confirmed: true)
                     try Task.checkCancellation(); provider.models = models; store.update(provider)
-                    status = "已收到 \(models.count) 个可展示模型；不等于翻译请求已通过。"
+                    status = "已收到 \(models.count) 个可展示模型；不等于聊天推理请求已通过。"
                 }
             } catch is CancellationError { status = "已取消；不会自动重试。若刷新已在服务器发生，请重新导入最新凭据。" }
+            catch TranslationFailure.unauthorized { status = "未认证（HTTP 401）。请重新导入最新授权并核对授权类型；不能仅据此判断令牌无效。不会自动刷新、重放或切换服务。" }
+            catch TranslationFailure.credentialExpired { status = "本机凭据已过期或即将到期，未发送请求。可重新导入最新凭据，或明确确认手动刷新一次。" }
+            catch TranslationFailure.forbidden { status = "权限或资格被拒绝（HTTP 403）；导入不代表服务资格。" }
+            catch TranslationFailure.endpointUnsupported { status = "服务不支持此操作路径；请核对供应商类型与配置。" }
             catch { status = "请求未通过，请查看统一安全诊断；不会显示服务端原始错误、自动重试或切换服务。" }
         }
     }

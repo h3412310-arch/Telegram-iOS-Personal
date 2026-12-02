@@ -58,7 +58,7 @@
 - **最小修补**：保留官方余额来源和金额语义，仅避免 missing/loading/stale 显示为实时 0；fresh-success 前禁止 funding/send，辅助功能说不可用，日志只有固定类别。不能拿第三方 TON/机器人钱包余额替代此官方状态。
 - **验证**：既有 diagnostics/settings 集成门禁；钱包服务真实返回、金额和交易必须设备验证。本轮无查用户资金、转账或权限模拟。保留 T 既有版权。
 
-### 7. 禁用 TG 原生翻译
+### 7. 禁用 TG 原生翻译（历史决定，2026-12-02 已被用户新指令取代）
 
 - **实际复用 T 的原路径**：`Translate.swift`、`ChatControllerContentData.swift`、`ChatInterfaceStateContextMenus.swift`、`LocalizationListControllerNode.swift`、设置搜索目录。N/S 的额外 Google/翻译实现不是“关闭原生自动翻译”的兼容实现，不引入另一翻译服务。
 - **最小策略门控**：保留现有设置/消息入口隐藏、自动订阅 nil、engine 无 RPC 的封闭门控；保留语言本地化、旧偏好与独立 AI/API 翻译。不是为复用推倒 UI，也不将隐藏按钮当作已经阻断网络。
@@ -75,3 +75,13 @@
 原唯一构建 `6b0eb31da22642e9eb590c42`（app `6b0d132c2dc397e752efbc48`）已经 **FAILED**，不是仍在排队。步骤完整日志约 190 KB，明确编译错误为上述 private 诊断 View 跨 module 不可见，exit 65；此前 Metal stub 已通过官方工具链下载恢复，不能误报它为终止根因。日志所构建源码为远端提交 `02f85f2cc8fbbac624b1c630985451ba6985f727`，本地起点提交 ID 不相同，后续必须核对完整 tree 而非仅看提交标题。
 
 本轮有实际 Swift 修复而非纯文档；旧失败构建不会包含这些新更改。核对远端完整 tree 后，按最新授权才可启动下一次唯一原 M2 工作流，priority=0，机器、费用和安全门槛不变；不得把“已启动/排队”写成已生成成功安装包。最终提交、远端 tree 核验、新 buildID 与测试执行结果在交付记录中单列，本文不预写不存在的成功状态。
+
+## 2026-12-02 Build19 合并修复补充（覆盖上文历史产品决定）
+
+最新用户要求恢复Telegram官方翻译、移除全部自定义翻译UI、保留模型授权底层供独立OA助手复用。现将原集中策略设为true，原生五个RPC/整聊订阅/设置/搜索/长按动作恢复既有逻辑；未修改保存偏好、Premium、地区或服务端权限判断。自定义长按翻译与设置表单移除，旧SIWC登录页仍移除，原Keychain未静默清除。小飞机助手入口当前只是授权管理，不宣称已完成聊天/流式/工具。
+
+本轮另参考上述同一Kelivo精确commit的provider_oauth.dart/provider_oauth_adapter.dart/provider_oauth_service.dart，核对camelCase凭据、ISO8601 expiry、官方JSON refresh grant和Bearer/account header。未复制Dart实现，license边界不变。Codex模型client_version由误用测试样例0.99.0修正为固定Kelivo bundled下限0.169.0，不伪装UA。
+
+与上文历史轮次不同，本轮对用户授权提供的两份真实ZIP进行本机内存结构/CRC/schema/计数检查，无秘密回显/外发/提交。新包实际version45/0x808/32位signed descriptor，旧有限ZIP reader确定拒绝，新增同型纯合成fixture并安全支持descriptor/有限extra/comment/额外成员/目录，仍保留2MiB/100倍/64成员、路径、CRC、EOS、头一致性及重叠防护，实际ZIP64仍拒绝。详情和准确分类计数见PersonalTranslation/IMPORT-PROTOCOL-REVIEW.md。
+
+诊断新增有限protocol/auth_kind/endpoint_class/skip_reason/archive_reason及头存在布尔值；HTTP401不等于令牌作废或无订阅，已知expiry只用作本地阻止过期访问，不自动刷新/重放/切换。真实在线可用性、Swift执行与设备界面均未验证。未推送、未启动workflow或收费/删除/交易测试。

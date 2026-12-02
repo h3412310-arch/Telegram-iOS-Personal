@@ -14,11 +14,11 @@ class ProviderImportSourceTests(unittest.TestCase):
    self.assertTrue(all(v['apiKey'].startswith('synthetic-') for v in configs.values()))
  def test_archive_safety_is_explicit(self):
   s=(S/'BoundedKelivoZIP.swift').read_text()
-  for pin in ['2_097_152','0x06054b50','0x02014b50','0x04034b50','result[name] == nil','packed * 100','Z_STREAM_END','stream.total_in','crc32','regions.contains','sorted[0].0 == 0']:
+  for pin in ['2_097_152','0x06054b50','0x02014b50','0x04034b50','result[name] == nil','packed) * 100','Z_STREAM_END','stream.total_in','crc32','regions.contains','sorted.first?.0 == 0']:
    self.assertIn(pin,s)
  def test_protocol_authority_and_no_fallback(self):
   s=(S/'CodexImportedClient.swift').read_text()
-  for pin in ['https://auth.openai.com/oauth/token','/models?client_version=0.99.0','ChatGPT-Account-Id','/responses','"store": false','"stream": p.wire == .codex','inFlight.insert','ResponsesSSE.translation','recordFailure(error)']:
+  for pin in ['https://auth.openai.com/oauth/token',r'/models?client_version=\(Self.clientVersion)','ChatGPT-Account-Id','/responses','"store": false','"stream": p.wire == .codex','inFlight.insert','ResponsesSSE.translation','recordFailure(error)']:
    self.assertIn(pin,s)
   self.assertNotIn('HTTPCookieStorage',s); self.assertNotIn('while ',s)
   p=(S/'ProviderImport.swift').read_text()
@@ -29,8 +29,9 @@ class ProviderImportSourceTests(unittest.TestCase):
   for pin in ['UIDocumentPickerViewController(forOpeningContentTypes: [.json, .zip], asCopy: true)', 'securityScoped' if False else 'startAccessingSecurityScopedResource','尚未保存','确认本机保存','store.accept(pending)','ForEach(store.providers)','provider.selectedModel = model','ChatGPTDiagnosticsView','preview = nil']:
    self.assertIn(pin,s)
   p=(S/'Presentation.swift').read_text()
-  self.assertIn('guard capturedImportedSelection.isEmpty',p)
-  self.assertIn('ForEach(imported.providers)',p)
+  self.assertIn('AIAssistantSettingsView',p)
+  self.assertIn('ImportedProvidersView()',p)
+  self.assertNotIn('ManualTranslationView',p)
  def test_native_copy_reader_stage_and_privacy_contract(self):
   s=(S/'ImportedProvidersView.swift').read_text()
   for pin in ['NSFileCoordinator(filePresenter: nil)', 'InputStream(url: readableURL)', 'maximum + 1 - bytes.count', 'DispatchQueue.global(qos: .userInitiated)', 'DispatchQueue.main.async', 'generation == importGeneration', 'providerImportPickerPresented', 'providerImportSelected', 'providerImportCancelled', 'providerImportReadStart', 'providerImportReadSucceeded', 'providerImportParseStart', 'removeSandboxImportCopy', 'interactiveDismissDisabled']:
@@ -66,4 +67,19 @@ class ProviderImportSourceTests(unittest.TestCase):
   t=(R/'PersonalTranslation/Tests/ManualAITranslationTests/ProviderImportTests.swift').read_text()
   self.assertIn('testKelivoSavedEndpointsAndModelRoutingContracts',t)
   self.assertIn('p.skipped[.modelRouting], 4',t)
+ def test_synthetic_descriptor_contract_and_fixed_diagnostics(self):
+  f=(R/'PersonalTranslation/Tests/ManualAITranslationTests/SyntheticImportFixtures.swift').read_text()
+  for name in ['descriptor45','extendedZIP']:
+   raw=base64.b64decode(re.search(r'static let '+name+r' = "([^"]+)"',f)[1])
+   with zipfile.ZipFile(io.BytesIO(raw)) as z:
+    self.assertIsNone(z.testzip())
+    settings=z.getinfo('settings.json')
+    self.assertEqual(settings.extract_version,45)
+    self.assertEqual(settings.flag_bits,0x808)
+  s=(S/'BoundedKelivoZIP.swift').read_text()
+  for pin in ['SIWCArchiveFailure','0x08074b50','fail(.descriptor)','fail(.crc)','fail(.zip64)','checkExtra','names.insert','total <= maximum']:
+   self.assertIn(pin,s)
+  d=(R/'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Diagnostics.swift').read_text()
+  for pin in ['SIWCImportedProtocol','SIWCImportedAuth','SIWCImportedEndpoint','SIWCImportSkipReason','archive_reason=','authorization_present=','authentication_required']:
+   self.assertIn(pin,d)
 if __name__=='__main__': unittest.main()

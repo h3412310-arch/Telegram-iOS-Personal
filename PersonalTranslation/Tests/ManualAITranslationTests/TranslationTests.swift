@@ -58,7 +58,7 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(messages[1], ["role": "user", "content": "Only selected text"])
     }
     func testProviderErrorsAreSanitizedAndNotRetried() async throws {
-        for (status, expected) in [(401, TranslationFailure.unauthorized), (403, .unauthorized), (429, .rateLimited), (500, .network), (302, .network)] {
+        for (status, expected) in [(401, TranslationFailure.unauthorized), (403, .forbidden), (429, .rateLimited), (500, .server), (302, .network)] {
             let mock = MockTransport(); mock.status = status
             mock.data = Data("sensitive-provider-error-body".utf8)
             do { _ = try await TranslationProvider(transport: mock).translate(selection(), configuration: config(), apiKey: "dummy-not-a-secret", confirmed: true); XCTFail("must fail") }
@@ -128,6 +128,17 @@ final class TranslationTests: XCTestCase {
         try b.save("synthetic-b-key"); try a.clear()
         XCTAssertEqual(try b.read(), "synthetic-b-key")
     }
+    func testSensitiveServiceOrCredentialNoticesNeverReachExternalTransport() async throws {
+        let mock = MockTransport()
+        let service = TranslationSelection(text: "synthetic notice", isSecretChat: false, isProtected: false,
+                                           isEphemeral: false, isSensitiveServiceMessage: true)
+        for item in [service, selection("Login code: SYNTHETIC-NOT-A-CODE"), selection("验证码：合成占位符"), selection("Two-step verification: synthetic placeholder")] {
+            do { _ = try await TranslationProvider(transport: mock).translate(item, configuration: config(), apiKey: "synthetic-key", confirmed: true); XCTFail("must block") }
+            catch { XCTAssertEqual(error as? TranslationFailure, .blocked) }
+        }
+        XCTAssertTrue(mock.requests.isEmpty)
+    }
+
     func testControlCharactersAndSecretURLComponentsRejected() {
         for endpoint in ["https://relay.invalid/x?api_key=synthetic", "https://synthetic@relay.invalid/v1", "https://relay.invalid/a b", "https://relay.invalid/\npath", "https://relay.invalid/#synthetic"] {
             XCTAssertThrowsError(try ProviderConfiguration(endpoint: endpoint, model: "test", targetLanguage: "中文"))
