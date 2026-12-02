@@ -99,3 +99,11 @@
 原 71 条受审路径全部保留，按最终内容重算已修改摘要，并显式增审新增生产、测试、许可、来源和既有执行证据文件；固定祖先与 resource/Metal/ZIP/MachO 门禁不删除、不放宽。原 Compiler Explorer 的七项 Swift 合成执行证据只针对合并前记录的输入 hash，合并后服务已有鉴权分支变动，不能把旧证据当作本次 Apple 编译或本次 Swift 执行。本次不再次外发代码/秘密，合成壳只离线组装；本机 Python 源/变异回归不等于 Swift XCTest、iOS 编译或设备行为。
 
 未推送、未启动 CI/整包、未生成部分 IPA；置顶工具、模型只读工具循环和自动免费主题仍待其他补丁收齐后统一验收。本次未读取/请求真实模型凭据、钱包、计费或破坏性 RPC。
+
+## Build20 原生置顶本机入口增量整合（2026-12-03）
+
+在三补丁完整整合之后合入 `27b0a59328d17fa75b397b22d99a94b6596aa61d`。实际复用本仓 Telegram `ListViewItem/Node`、`TextNode.asyncLayout`、ChatList presentation/置顶背景与 pin artwork、现有导航 push；没有伪造 peer，也不是完整 peer-backed ChatListItem/ChatController。独立 namespace + AccountRecordId 仅本地标识；无云 pin、Postbox/消息/收藏写入，真实行顺序生成不变。固定官方 Telegram 源对照、原文 SHA256、GPLv2-or-later 来源与修改范围见 `Tests/LocalAssistantList/README.md`；没有为此复制未经授权第三方实现或增加 Minis 复用范围，原 GPLv3 分发审查门槛不变。
+
+AccountContext 公共 requirement 配套 public 默认 nil 实现覆盖其他 conformer；TelegramUI 生产实现通过 SettingsUI 公共 factory 创建当前稳定性容器。只新增桥接，不复制/覆盖已有容器。搜索独立索引明确未实现，以全列表及普通文件夹固定本机行作为已声明的可发现回退，不宣称搜索可命中。原 85 精确 pin 全保留，增审 11 路径到 96；仅修改的文档、preflight、测试摘要重算。固定祖先和 CI 资源/Metal/ZIP/签名保护保持不变。
+
+合并后原生入口 Python 源回归扩充至 17 项通过（新增默认 conformer/public factory、真实 BUILD/XCTest 目标契约）。其余完整源回归通过；批删 run_tests.py 的 8 项源契约通过后因本机没有 swift 在执行 package XCTest 时停止，不能报告运行器整体通过。Minis 只离线组装，无外发执行；Apple SDK/真实模块 typecheck/九项 ChatListUITests/设备未验。未推送、未启动 CI、未生成 IPA，未访问真实 OA/删除/钱包/费用/权限。工具循环与主题独立开发仍待整合，一次完整交付规则不变。

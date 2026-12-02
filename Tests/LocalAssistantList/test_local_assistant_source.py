@@ -144,6 +144,35 @@ class LocalAssistantSourceTests(unittest.TestCase):
         self.assertIn("onlyArchive: hasArchive && !containsChats && !hasLocalAssistant", n)
         self.assertIn("containsChats: containsChats || hasArchive", n)
 
+    def test_protocol_default_covers_non_app_conformers_and_factory_is_public(self):
+        signature = "func makeLocalAIAssistantController(context: AccountContext) -> ViewController?"
+        self.assertIn(signature, read(CONTEXT))
+        self.assertIn("public extension SharedAccountContext", read(BRIDGE))
+        self.assertIn(signature, read(BRIDGE))
+        self.assertIn("return nil", read(BRIDGE))
+        self.assertIn("public " + signature, read(SHARED))
+        self.assertIn("public func makeNativeLocalAIAssistantController(context: AccountContext) -> ViewController", read(FACTORY))
+        # Deliberately keep the controller internal; cross-module call uses factory.
+        controller = read("submodules/SettingsUI/Sources/AIAssistantNativeController.swift")
+        self.assertIn("final class AIAssistantNativeController: ViewController", controller)
+        self.assertIn("init(context: AccountContext)", controller)
+
+    def test_build_globs_and_real_xctest_target_not_standalone_package(self):
+        for module in ["AccountContext", "ChatListUI", "SettingsUI", "TelegramUI"]:
+            self.assertIn('Sources/**/*.swift', read(f"submodules/{module}/BUILD"))
+        build = read("submodules/ChatListUI/BUILD")
+        self.assertIn('srcs = glob(["Tests/**/*.swift"])', build)
+        self.assertIn('name = "ChatListUITests"', build)
+        self.assertIn('deps = [":ChatListUITestsLib"]', build)
+        for dependency in ["Display", "Postbox", "TelegramCore", "TelegramPresentationData"]:
+            self.assertIn(f'"//submodules/{dependency}:{dependency}"', build)
+        xctest = read("submodules/ChatListUI/Tests/LocalAssistantListTests.swift")
+        self.assertIn("@testable import ChatListUI", xctest)
+        self.assertEqual(len(re.findall(r"func test\w+\(", xctest)), 9)
+        preflight = read("ci/assistant-component-preflight.sh")
+        self.assertIn("python3 Tests/LocalAssistantList/test_local_assistant_source.py", preflight)
+        self.assertIn("NOT ChatListUITests execution, TG typecheck", preflight)
+
     def test_search_is_explicitly_unsupported_not_fake_indexed(self):
         self.assertIn("Search has a separate entry model", read(POLICY))
         self.assertIn("NOT indexed", read(POLICY))

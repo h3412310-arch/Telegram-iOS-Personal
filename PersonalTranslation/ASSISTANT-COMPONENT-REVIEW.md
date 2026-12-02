@@ -55,17 +55,17 @@
 
 | 冻结项 | 当前事实 / 状态 | 最终验收门槛 |
 |---|---|---|
-| TG 聊天列表固定置顶本机 AI 会话 | **未完成**；仍只有小飞机设置入口 | 独立本地稳定 namespace/id、按账号隔离；复用 TG List row/置顶视觉和点击导航；不造远端 peer/bot，不需 BotFather，不写云端 pinned order，不挤占/重排真实置顶，不将正文写 TG/收藏；重启/切账号/搜索/文件夹行为明确 |
+| TG 聊天列表固定置顶本机 AI 会话 | **源码已有，Apple 类型检查/真机未验**；原生 ListViewItem/Node、固定本机独立行已接真实助手 factory/navigation，不是完整 peer-backed ChatListItem/ChatController | namespace `local.ai-assistant.v1` + AccountRecordId，按账号隔离；全部聊天及普通 root 文件夹顶部加载片中位于 Header 下/Archive 与云置顶前；不伪造 peer、不写云端 pinned order、不占 pin 槽或重排真实行、不将正文写 TG/收藏。Archive/forum/Saved/side/inline/preview/picker 不显示。**搜索独立索引未实现（含命中名称），明确使用全列表可发现入口的最低回退，不声称搜索支持**；重启重建入口、历史仅实例内存、编辑禁点、切账号/空列表/只 Archive/真实置顶排序仍需设备验收 |
 | 原生导航、聊天挂载、输入键盘与菜单 owner | **本轮修补待验**；UIKit child + TG 容器，不是完整官方 ChatController | iPhone/iPad 横竖屏/分屏，键盘开关/交互收起，菜单选中/关闭/点外部/快速重入、返回/交互 pop 取消、后台回来均无跨页残留，无导航误 pop；不得以空白占位替代聊天 |
 | 中文工具与有效本机卡片 | 中文账号安全摘要/应用与系统信息/本机安全诊断摘要已有；新增来源、权限边界、外发策略字段；仍属窄投影 | 三工具都能运行/取消/完成，卡片内联；无身份/手机号/ID/session/凭据/正文；普通聊天默认不含卡片，外发只含本次明确同意字段；更丰富有效诊断仍待完善，不把 HTTP 行计数冒称完整日志 |
-| Minis 稳定流式呈现与自然原生工具菜单 | **未完成参考整合**；现有 SSE consumer/50ms节流不是已移植 Minis coordinator | stable block/toolID、final flush、取消和渲染状态分离；TG 原生 ActionSheet/ContextController owner context 优先，减少突兀模态；弱网/大流/停止/离开/回入无旧输出污染 |
+| Minis 稳定流式呈现与自然原生工具菜单 | **窄 coalescer 源码改编已合入；完整 coordinator/原生工具菜单未完成**；真实 SSE consumer 已接 length/newline gate 和 final flush | stable block/toolID、final flush、取消和渲染状态分离；TG 原生 ActionSheet/ContextController owner context 优先，减少突兀模态；弱网/大流/停止/离开/回入无旧输出污染 |
 | OA / Codex / Kelivo 导入与协议矩阵 | 描述符 ZIP 兼容/有界读取已有；并非所有厂商 OAuth 通用 | 分别验证两份用户归档描述符，apiKeyBearer + Chat Completions/Responses、Codex oauthBearer、oauthRefreshGrant 支持范围；未知协议/路由 fail closed；不读/打印真实秘密，不擅自刷新或收费重放 |
-| expiry / 401 可行动诊断 | 现有有限分类；另 worktree `flow-codex` 并行补充，**未合入本提交** | 过期与远端401分开，清晰导向重新授权/更换有效凭据/协议检查；401不证明服务资格；**真实有效授权联调待验**，不得承诺修 UI 后401自然消失 |
+| expiry / 401 可行动诊断 | **鉴权补丁已合入，源回归已过**；过期与远端401分别分类，真实有效授权联调未验 | 过期与远端401分开，清晰导向重新授权/更换有效凭据/协议检查；401不证明服务资格；**真实有效授权联调待验**，不得承诺修 UI 后401自然消失 |
 | 真正聊天 SSE 与停止 | 源码已有有界增量 transport/终态校验/停止；Swift合成及设备尚待统一执行 | UTF-8分片、Chat Completion stop+DONE、Responses completed/final一致；EOF/failed/tool finish 不成功；停止/切页/后台取消transport及迟到render，无自动重试/切换付费 |
 | 双翻译官方 + 独立 AI | 源码已有并列入口、同一registry；独立AI翻译仍是有界完整结果，非增量SSE | 官方权限/地区/订阅/RPC不变；AI明确外发scope，不fallback或双发；secret/protected/ephemeral/验证码/服务敏感来源先本机拒绝；原生自然结果UI和停止实测 |
 | 模型受限只读工具循环 | **未完成**；当前 tools=[]，模型输出不能执行工具；用户手点工具不等于function calling | typed whitelist + schema/轮数/字节/超时上限，逐工具授权范围与结果隔离，取消/错误明确；模型绝无发删TG消息、钱包、登录、安全修改、任意文件/shell权限；未获本次同意不得自动上传本机卡片 |
 | 明确换肤任务后的安全免费主题/壁纸获取、应用、撤销 | **未完成**；当前只跟随现有主题颜色 | 仅用户明确换肤任务启动联网，免费/HTTPS可信源/兼容格式/大小hash约束、不执行脚本；复用TG主题engine，保存旧状态、一次操作可撤销，取消/失败恢复；不自动购买、不新增第三方权限 |
-| 批删 UI 去扫描遮挡与成功窗，保留一次原生确认 | 本分支**未实现新改动**；`flow-codex` 并行处理，待父合入 | 不遮挡扫描、不弹多次成功窗，一次原生明确确认；当前会话/作者/可撤回范围/限流/取消/未知在途保守处理原安全门禁完整保留；不得真实删除作冒烟 |
+| 批删 UI 去扫描遮挡与成功窗，保留一次原生确认 | **inline 扫描/完成及取消补丁已合入，源回归已过**；真机交互未验，本轮未真实删除 | 不遮挡扫描、不弹多次成功窗，一次原生明确确认；当前会话/作者/可撤回范围/限流/取消/未知在途保守处理原安全门禁完整保留；不得真实删除作冒烟 |
 | 猫咪上传/下载开关与统一日志 | 原 scoped transfer 与设置入口保留、源回归通过；新跨模块统一观测**未完成** | 开关有效且只影响受审路径，原推送/加密/CDN/Rust隔离不变；读工具、授权、导入、翻译、外观、加速固定事件关联；不把本轮助手事件冒称已覆盖全部模块 |
 | 诊断与发布完整性 | 本轮助手固定事件已加：open/view_ready/menu_open/menu_dismiss/readonly_tool_start/finish/cancel/error，加拒绝呈现事件；内存有界 | 固定枚举字段，无secret/身份/正文/任意error文本；人工导出范围清楚，非crash收集器；71精确摘要、固定祖先、资源/Metal/ZIP门禁全部通过；合并后一次整合组件/生产测试+设备矩阵后才发唯一包 |
 
@@ -92,3 +92,11 @@
 固定来源、修改通知、原文和完整 GPLv3 已保留，详见 `MINIS-SOURCE-REUSE.md`；全依赖/分发/安装义务未法律放行。旧外部 Swift 七项合成结果的 service hash 属于改编独立提交，不能冒称整合后执行。合并后仅执行本机 Python 静态/变异回归及离线组装合成壳，无 Apple SDK；macOS 包 XCTest、Simulator 编译、TG 类型检查、设备弹层/导航/SSE 仍待统一验收。组件 preflight 增加鉴权、两侧语义、删除 policy/界面及 Transfer 回归，未触发执行。
 
 置顶工具、模型只读工具循环、自动免费主题并未在本次整合新增或宣称完成；仍待独立补丁全部收齐后按用户要求一次完整交付。未推送、未启动 CI/整包、未生成部分 IPA。
+
+## 2026-12-03 原生置顶本机助手整合更正
+
+原生 row 提交 `27b0a59328d17fa75b397b22d99a94b6596aa61d` 已一次 cherry-pick 到三补丁完整分支；无内容冲突，现有 `AIAssistantNativeController` 未改写，生命周期/鉴权/删除/Minis consumer 语义均保留。全列表及普通 root 文件夹为独立本地固定行，不是云 peer、机器人或云 pin。搜索独立索引本补丁明确不支持（含匹配名称），使用已声明的全列表可发现回退；不是承诺已有搜索后静默遗漏。完整行为、官方原文固定来源和 GPLv2-or-later 复用说明见 `Tests/LocalAssistantList/README.md`。
+
+跨模块链为 ChatListUI → AccountContext 公共协议 requirement → TelegramUI `SharedAccountContextImpl` → SettingsUI 公共 factory → 内部现有 controller。AccountContext 的 public extension 提供同签名 nil 默认实现，覆盖非 app conformer，不要求预览/测试壳补入口；生产实现显式覆盖，ChatListUI/AccountContext 不反向依赖 SettingsUI。各新 Swift 文件由既有 BUILD source glob 收入。新增九项 XCTest 属于 Bazel `//submodules/ChatListUI:ChatListUITests`，依赖真实 ChatListUI/Display/Postbox/TelegramCore/TelegramPresentationData；两个独立 Swift package 不包含它，也不能验证 TelegramUI→SettingsUI 的生产桥接。组件 preflight 纳入本机行 Python 源回归和原生源语法 parse；**parse 不是 typecheck，不执行九项 XCTest**。真实四模块依赖图类型检查、ChatListUITests、Simulator/设备仍为最终统一验收门槛。
+
+精确摘要保留三补丁版本原 85 路径，追加本机 row/bridge/factory/现有调用点/tests/docs 11 路径，并仅更新确已修改的文档、preflight 和源测试摘要；固定审计祖先 `19804a6dc2881c17fde01144703fa2a5c2a096b3` 及资源、Metal、ZIP、签名保护不变。本机为 Linux，无 Apple SDK；未请求外部 Swift 编译服务，未访问真实 OA、未删除、未操作钱包/费用/权限。模型工具循环和自动主题由独立 worktree 继续开发，此轮未实现或冒称完成；仍不推送、不启动 CI、不发部分 IPA。
