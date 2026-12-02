@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]] || { echo 'STOP: Apple SDK/macOS required; Linux source tests are not Swift execution'; exit 2; }
 python3 Tests/AssistantChat/test_assistant_chat.py
+python3 Tests/AssistantChat/test_readonly_tool_boundaries.py
 python3 Tests/AssistantChat/test_three_patch_integration.py
 python3 Tests/LocalAssistantList/test_local_assistant_source.py
 python3 Tests/ChatGPTDiagnostics/test_build20_auth_contract.py
@@ -17,6 +18,8 @@ python3 Tests/ProviderImport/test_provider_import.py
 python3 Tests/ChatGPTDiagnostics/test_diagnostics.py
 python3 Tests/XiaofeijiSettings/test_settings.py
 swift test --package-path PersonalChatGPTTranslation --parallel
+# SwiftPM discovers AssistantReadOnlyToolTests.swift (8 synthetic tests) together
+# with the existing assistant/auth/coalescer tests; none is an external CE run.
 swift test --package-path PersonalTranslation --parallel
 DERIVED="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/AssistantComponentDerived"
 (cd PersonalTranslation && xcodebuild -scheme ManualAITranslation -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO build)

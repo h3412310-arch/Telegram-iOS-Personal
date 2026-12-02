@@ -63,11 +63,11 @@
 | expiry / 401 可行动诊断 | **鉴权补丁已合入，源回归已过**；过期与远端401分别分类，真实有效授权联调未验 | 过期与远端401分开，清晰导向重新授权/更换有效凭据/协议检查；401不证明服务资格；**真实有效授权联调待验**，不得承诺修 UI 后401自然消失 |
 | 真正聊天 SSE 与停止 | 源码已有有界增量 transport/终态校验/停止；Swift合成及设备尚待统一执行 | UTF-8分片、Chat Completion stop+DONE、Responses completed/final一致；EOF/failed/tool finish 不成功；停止/切页/后台取消transport及迟到render，无自动重试/切换付费 |
 | 双翻译官方 + 独立 AI | 源码已有并列入口、同一registry；独立AI翻译仍是有界完整结果，非增量SSE | 官方权限/地区/订阅/RPC不变；AI明确外发scope，不fallback或双发；secret/protected/ephemeral/验证码/服务敏感来源先本机拒绝；原生自然结果UI和停止实测 |
-| 模型受限只读工具循环 | **未完成**；当前 tools=[]，模型输出不能执行工具；用户手点工具不等于function calling | typed whitelist + schema/轮数/字节/超时上限，逐工具授权范围与结果隔离，取消/错误明确；模型绝无发删TG消息、钱包、登录、安全修改、任意文件/shell权限；未获本次同意不得自动上传本机卡片 |
-| 明确换肤任务后的安全免费主题/壁纸获取、应用、撤销 | **未完成**；当前只跟随现有主题颜色 | 仅用户明确换肤任务启动联网，免费/HTTPS可信源/兼容格式/大小hash约束、不执行脚本；复用TG主题engine，保存旧状态、一次操作可撤销，取消/失败恢复；不自动购买、不新增第三方权限 |
+| 模型受限只读工具循环 | **源码已合入，待统一 Apple/设备/服务验收**；仅明确授权的 Responses/Codex 路径开放固定快照 function_call 循环；普通文字仍 tools=[]；**CC 工具 wire 尚未实现，带 grant 在凭据/网络前拒绝** | typed 三工具 strict 空参 schema、整批预检、3工具轮/8调用/64 KiB/180秒、不可变已批准快照；无 completed/参数不一致/未知工具/重复 ID/超限/取消均不续传；模型绝无发删TG消息、钱包、登录、安全修改、任意文件/shell权限；本次外发明确同意，不因模型内容扩大权限 |
+| 明确换肤任务后的安全免费主题/壁纸获取、应用、撤销 | **未完成，agent E54114F9 在独立 worktree 开发，尚未收齐/合入**；当前主树只跟随现有主题颜色 | 仅用户明确换肤任务启动联网，免费/HTTPS可信源/兼容格式/大小hash约束、不执行脚本；复用TG主题engine，保存旧状态、一次操作可撤销，取消/失败恢复；不自动购买、不新增第三方权限 |
 | 批删 UI 去扫描遮挡与成功窗，保留一次原生确认 | **inline 扫描/完成及取消补丁已合入，源回归已过**；真机交互未验，本轮未真实删除 | 不遮挡扫描、不弹多次成功窗，一次原生明确确认；当前会话/作者/可撤回范围/限流/取消/未知在途保守处理原安全门禁完整保留；不得真实删除作冒烟 |
 | 猫咪上传/下载开关与统一日志 | 原 scoped transfer 与设置入口保留、源回归通过；新跨模块统一观测**未完成** | 开关有效且只影响受审路径，原推送/加密/CDN/Rust隔离不变；读工具、授权、导入、翻译、外观、加速固定事件关联；不把本轮助手事件冒称已覆盖全部模块 |
-| 诊断与发布完整性 | 本轮助手固定事件已加：open/view_ready/menu_open/menu_dismiss/readonly_tool_start/finish/cancel/error，加拒绝呈现事件；内存有界 | 固定枚举字段，无secret/身份/正文/任意error文本；人工导出范围清楚，非crash收集器；71精确摘要、固定祖先、资源/Metal/ZIP门禁全部通过；合并后一次整合组件/生产测试+设备矩阵后才发唯一包 |
+| 诊断与发布完整性 | 本轮助手固定事件已加：open/view_ready/menu_open/menu_dismiss/readonly_tool_start/finish/cancel/error，加拒绝呈现事件；内存有界 | 固定枚举字段，无secret/身份/正文/任意error文本；人工导出范围清楚，非crash收集器；100精确摘要（保留96原路径，追加4）及固定祖先已离线核验，资源/Metal/ZIP保护未改动、未运行生产构建；合并后一次整合组件/生产测试+设备矩阵后才发唯一包 |
 
 ### Minis 来源与许可冻结
 
@@ -100,3 +100,15 @@
 跨模块链为 ChatListUI → AccountContext 公共协议 requirement → TelegramUI `SharedAccountContextImpl` → SettingsUI 公共 factory → 内部现有 controller。AccountContext 的 public extension 提供同签名 nil 默认实现，覆盖非 app conformer，不要求预览/测试壳补入口；生产实现显式覆盖，ChatListUI/AccountContext 不反向依赖 SettingsUI。各新 Swift 文件由既有 BUILD source glob 收入。新增九项 XCTest 属于 Bazel `//submodules/ChatListUI:ChatListUITests`，依赖真实 ChatListUI/Display/Postbox/TelegramCore/TelegramPresentationData；两个独立 Swift package 不包含它，也不能验证 TelegramUI→SettingsUI 的生产桥接。组件 preflight 纳入本机行 Python 源回归和原生源语法 parse；**parse 不是 typecheck，不执行九项 XCTest**。真实四模块依赖图类型检查、ChatListUITests、Simulator/设备仍为最终统一验收门槛。
 
 精确摘要保留三补丁版本原 85 路径，追加本机 row/bridge/factory/现有调用点/tests/docs 11 路径，并仅更新确已修改的文档、preflight 和源测试摘要；固定审计祖先 `19804a6dc2881c17fde01144703fa2a5c2a096b3` 及资源、Metal、ZIP、签名保护不变。本机为 Linux，无 Apple SDK；未请求外部 Swift 编译服务，未访问真实 OA、未删除、未操作钱包/费用/权限。模型工具循环和自动主题由独立 worktree 继续开发，此轮未实现或冒称完成；仍不推送、不启动 CI、不发部分 IPA。
+
+## 2026-12-03 受限只读循环统一合入更正（当前状态，以本节及冻结矩阵为准）
+
+在主树 `79b7b6bd8c726473d9039f17eb38146ae8f9a71c`（tree `f5c97cef60031a4f4f728b8dbc9b9d48bb04f93f`）上仅一次 cherry-pick `118bce1c6bd3d6be78a126886ef1310208063490`，得到 `97c358f6c95`。无内容冲突；首次提交因本机缺 committer identity 停在已暂存事务，核对 CHERRY_PICK_HEAD 后以既有 Minis Repair 身份 continue，并非重复 cherry-pick。未覆盖任何置顶文件或稳定 owner 容器；stable block/tool ID、generation、Minis 普通/工具终轮 validated final flush、typed auth、single-flight 与后台/离开取消均保留。
+
+Responses/Codex 的真正 function_call 循环已经有源码实现，只接收本次明确批准并逐字段展示的不可变本地卡片快照；三工具严格空参、全批预检、3工具轮/8调用/64 KiB/180秒、完整 SSE 终态核验。普通文字请求依然 tools=[]；Chat Completions 工具 wire **尚未实现**，grant 在凭据访问/网络前拒绝，普通 CC 的 tool_calls/function_call 也拒绝。旧空 tools 断言完整保留，新增精确断言保护授权分流而非删除安全测试。详细协议和八项未执行 XCTest 见 `READONLY-TOOLS-IMPLEMENTATION.md`。没有任意设备读取/文件/shell、账号身份/秘密、TG发删、钱包/费用或写工具扩权。
+
+本机完整源回归：15个 test_*.py 文件通过，其中10个 unittest 文件共78项（助手11、只读8、整合4、auth7、诊断6、models5、当前会话4、批删集成8、nativeChatList17、provider8），另5个断言脚本覆盖双翻译/钱包、UI合同、启动、Transfer、设置。`run_tests.py` 额外重跑批删8项通过后，因无 swift 无法启动其 SwiftPM 部分；**该完整 runner 未通过，不计为 Swift 测试成功**。启动/Transfer/设置的 Swift 执行亦明确 SKIP。Minis `--assemble-only` 成功，包含新只读类型/依赖 stub，仅离线组装；未调用 --remote/CE，旧 validation.json 仅历史证据。新增八项只读 XCTest、旧 package XCTest、ChatListUITests九项、Apple parse/typecheck/Simulator/设备、真实服务仍全部未执行。
+
+原96个精确 pin 无删除，追加4个只读源码/测试/文档路径至100；实际改动摘要重算，固定祖先 `19804a6dc2881c17fde01144703fa2a5c2a096b3` 与 CI 资源、Metal、ZIP、签名保护保持。新增 Swift/module/test 由既有 Bazel glob/SwiftPM 自动发现，无新 SDK/framework；仍须统一 Apple 检查 Swift5.9 actor/task-group sendability、180秒 watchdog 与 URLSession 取消，以及 TG 四模块真实类型图。既有 OpenMinis GPLv3 材料与分发法律门槛不变。
+
+**主题模块 agent E54114F9 尚未收齐/合入，当前不是最终功能验收完成。** 保持主 integration 本地干净提交，不推送、不触发组件/整包、不发部分 IPA。下一阶段先收齐主题并按 diff 审查，再统一批准无 Secrets 的 Apple 组件/真实依赖图测试、设备矩阵，最后才考虑唯一完整包；CC 工具 wire 仍为明确待决范围，不擅自新增实现。

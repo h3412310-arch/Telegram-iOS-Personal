@@ -106,4 +106,12 @@
 
 AccountContext 公共 requirement 配套 public 默认 nil 实现覆盖其他 conformer；TelegramUI 生产实现通过 SettingsUI 公共 factory 创建当前稳定性容器。只新增桥接，不复制/覆盖已有容器。搜索独立索引明确未实现，以全列表及普通文件夹固定本机行作为已声明的可发现回退，不宣称搜索可命中。原 85 精确 pin 全保留，增审 11 路径到 96；仅修改的文档、preflight、测试摘要重算。固定祖先和 CI 资源/Metal/ZIP/签名保护保持不变。
 
+## 2026-12-03 受限只读循环统一合入审计
+
+主树 `79b7b6bd8c726473d9039f17eb38146ae8f9a71c` 上仅一次合入 `118bce1c6bd3d6be78a126886ef1310208063490`（主树 cherry-pick `97c358f6c95`），无整文件 ours/theirs 覆盖，置顶17项源回归、生命周期 owner/generation、typed auth、Minis 生产 consumer 与 validated final flush、双翻译/钱包/导入边界全部保留。真正工具循环限本次明确同意的三工具不可变卡片，Responses/Codex 可用源码路径，CC工具wire尚未实现并在凭据/网络前拒绝；无实时任意设备读取、无写TG/钱包/账号权限。
+
+只读模块为本仓独立实现；OpenMinis 仅既有 coalescer 的实际GPLv3窄改编继续复用，来源/版权/原文/许可/固定hash材料未改。没有导入完整Minis executor、iSH、agent、shell或新第三方库，无新增主题源复制；组合分发法律审查仍未放行。原96 pin全部保留，追加只读实现文档、模块、Swift测试、静态测试4路径至100，精确更新实际改变的摘要；固定祖先及生产资源/Metal/ZIP/签名门禁不变。
+
+15个Python源测试文件通过（78项unittest与5个断言脚本）；批删完整runner仅源8项通过、后续因无swift失败，不能当SwiftPM通过。Minis离线assemble-only成功但未编译；没有把真实源码再次发往CE。八项新增只读XCTest、Apple/Simulator/TG真实类型图、设备及真实服务待统一验收。主题 agent E54114F9 未完成合入，仍不推送、不启动组件或整包、不产出部分IPA；不对真实账号、删除、费用、钱包或秘密执行验证。
+
 合并后原生入口 Python 源回归扩充至 17 项通过（新增默认 conformer/public factory、真实 BUILD/XCTest 目标契约）。其余完整源回归通过；批删 run_tests.py 的 8 项源契约通过后因本机没有 swift 在执行 package XCTest 时停止，不能报告运行器整体通过。Minis 只离线组装，无外发执行；Apple SDK/真实模块 typecheck/九项 ChatListUITests/设备未验。未推送、未启动 CI、未生成 IPA，未访问真实 OA/删除/钱包/费用/权限。工具循环与主题独立开发仍待整合，一次完整交付规则不变。

@@ -1,4 +1,4 @@
-# 受限只读模型工具循环（独立补丁，2026-12-03）
+# 受限只读模型工具循环（2026-12-03；已合入，待统一验收）
 
 基线：`c0458b693d31b374cc8bb8bc2d8fb4ca5d8ad8d0`，分支 `agent/readonly-tools`，独立 worktree `model-repair/readonly-tools`。已先读 `ASSISTANT-COMPONENT-REVIEW.md` 第46–85行冻结矩阵。未改主树、ChatList置顶文件、主题任务、凭据、workflow、受审摘要表；未推送、启动CI、生成IPA或向真实模型发请求。
 
@@ -46,4 +46,4 @@
 
 仅逐段合入三既有生产文件：service新增可选grant+watchdog+toolLoop，原consume/coalescer/safeFailure鉴权仍保留；streaming新增默认关闭的工具解析模式，默认聊天终态不变；controller新增卡片授权及stable tool bubble，不覆盖主树容器/置顶/主题。新增模块及XCTest由现有Bazel glob/SwiftPM自动纳入。若父级同文件已变化，应按diff/patch接线，禁止整文件覆盖。
 
-父级需把本次修改和新文件加入冻结85审计体系并重新计算最终整合精确摘要，不复用旧hash。CC工具wire未完成及Apple/设备/服务验收仍是明确剩余项；这不是“所有OA原生助手需求已完成”的交付声明。
+主树已在 `79b7b6bd8c726473d9039f17eb38146ae8f9a71c` 上一次 cherry-pick 独立提交 `118bce1c6bd3d6be78a126886ef1310208063490`，合入提交 `97c358f6c95`。原96审计路径全部保留，追加本实现文档、只读模块、八项XCTest文件与静态边界测试4路径至100，精确更新实际改动摘要。组件 preflight 纳入只读静态边界；既有 PersonalTranslation SwiftPM 命令自动包含新增八项 XCTest，未启动执行。离线 Minis 壳已包含 AssistantReadOnlyTools 及对应三工具/请求敏感检查 stub，仅为组装，不是Swift编译或安全值域测试。CC工具wire未完成及Apple/设备/服务验收仍是明确剩余项；主题模块由 agent E54114F9 独立开发、尚未收齐，本轮不合主题。这不是“所有OA原生助手需求已完成”的交付声明；不推送、不启动组件/整包、不生成部分IPA、不再未经请求外发实际源码到CE。
