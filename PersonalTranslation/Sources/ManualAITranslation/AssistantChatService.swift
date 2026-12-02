@@ -4,7 +4,12 @@ actor AssistantChatService {
     static let shared = AssistantChatService()
     private let transport: AssistantStreamingTransport
     private var inFlight = false
-    init(transport: AssistantStreamingTransport = AssistantURLTransport()) { self.transport = transport }
+    private let clock: @Sendable () -> TimeInterval
+    init(transport: AssistantStreamingTransport = AssistantURLTransport(),
+         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.transport = transport
+        self.clock = clock
+    }
 
     func reply(provider: ImportedProvider, turns: [AssistantTurn], confirmed: Bool,
                update: @escaping @Sendable (String) async -> Void) async throws -> String {
@@ -21,7 +26,7 @@ actor AssistantChatService {
         try Task.checkCancellation()
         var parser = AssistantSSEParser(wire: wire)
         var receivedHeader = false
-        var lastUpdate = Date.distantPast
+        var coalescer = MinisAssistantStreamCoalescer()
         for try await chunk in transport.stream(request) {
             try Task.checkCancellation()
             switch chunk {
@@ -31,15 +36,18 @@ actor AssistantChatService {
             case let .data(data):
                 guard receivedHeader else { throw AssistantFailure.protocolViolation }
                 let deltas = try parser.feed(data)
-                if !deltas.isEmpty, Date().timeIntervalSince(lastUpdate) >= 0.05 {
-                    await update(parser.text); lastUpdate = Date()
+                if !deltas.isEmpty,
+                   let snapshot = coalescer.offer(parser.text,
+                       deltaContainsNewline: deltas.contains(where: { $0.contains("\n") }), now: clock()) {
+                    await update(snapshot)
                 }
             }
         }
         try Task.checkCancellation()
         guard receivedHeader else { throw AssistantFailure.incomplete }
         let result = try parser.finish()
-        await update(result)
+        try Task.checkCancellation()
+        if let final = coalescer.finish(validatedText: result) { await update(final) }
         return result
     }
 

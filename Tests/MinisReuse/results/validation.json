@@ -1,0 +1,19 @@
+{
+  "code": 0,
+  "stderr": [],
+  "stdout": [
+    {
+      "text": "PASS: 7 Swift regression methods; 100 production SSE deltas -> 2 callbacks; final 100 chars intact; incomplete/401/cancellation fail closed"
+    }
+  ],
+  "execResult": null,
+  "compiler": "swift59",
+  "arguments": "-swift-version 5 -parse-as-library",
+  "source_sha256": "6001701425cea132ae83de59446ffee5551740cbba521b49865a072e50ead79e",
+  "inputs_sha256": {
+    "PersonalTranslation/Sources/ManualAITranslation/MinisAssistantStreamCoalescer.swift": "961de351ca13f8e70e56c9cb19c2969f75237e86b661d3c59a60eda9f355075a",
+    "PersonalTranslation/Sources/ManualAITranslation/AssistantChatService.swift": "6d1c7acdc024386058166b5fccc58b3cf63f2c0d7d6a8815f8e90534d8b1cff3",
+    "PersonalTranslation/Tests/ManualAITranslationTests/MinisAssistantStreamCoalescerTests.swift": "b583cb9de35b4510e4cad075ac4cc7e5e207b3d19d98c4d8d3feb7d56aa9a1c5",
+    "PersonalTranslation/Sources/ManualAITranslation/AssistantStreaming.swift": "cb31005dad89f520befb7cd34cf00a65ceff300f9f00b203d9ef6b79840546c8"
+  }
+}
