@@ -137,6 +137,7 @@ public final class ChatListNodeInteraction {
     /// The list hosted by the chat side list (`ChatListControllerImpl.isSideList`).
     var isSideListMode: Bool = false
     var openSideListAllThreads: (() -> Void)?
+    var openLocalAssistant: (() -> Void)?
     var inlineNavigationLocation: ChatListHighlightedLocation?
     
     let animationCache: AnimationCache
@@ -394,6 +395,10 @@ public struct ChatListNodeState: Equatable {
 private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatListNodeInteraction, location: ChatListControllerLocation, isPremium: Bool, filterData: ChatListItemFilterData?, chatListFilters: [ChatListFilter]?, mode: ChatListNodeMode, isPeerEnabled: ((EnginePeer) -> Bool)?, entries: [ChatListNodeViewTransitionInsertEntry], presentationData: ChatListPresentationData) -> [ListViewInsertItem] {
     return entries.map { entry -> ListViewInsertItem in
         switch entry.entry {
+        case let .LocalAssistant(_, presentationData, enabled):
+            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListLocalAssistantItem(presentationData: presentationData, enabled: enabled, action: {
+                nodeInteraction.openLocalAssistant?()
+            }), directionHint: entry.directionHint)
         case .HeaderEntry:
             return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyHeaderItem(), directionHint: entry.directionHint)
         case let .AdditionalCategory(_, id, title, image, appearance, selected, presentationData):
@@ -812,6 +817,10 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
 private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatListNodeInteraction, location: ChatListControllerLocation, isPremium: Bool, filterData: ChatListItemFilterData?, chatListFilters: [ChatListFilter]?, mode: ChatListNodeMode, isPeerEnabled: ((EnginePeer) -> Bool)?, entries: [ChatListNodeViewTransitionUpdateEntry], presentationData: ChatListPresentationData) -> [ListViewUpdateItem] {
     return entries.map { entry -> ListViewUpdateItem in
         switch entry.entry {
+            case let .LocalAssistant(_, presentationData, enabled):
+                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListLocalAssistantItem(presentationData: presentationData, enabled: enabled, action: {
+                    nodeInteraction.openLocalAssistant?()
+                }), directionHint: entry.directionHint)
             case let .PeerEntry(peerEntry):
                 let index = peerEntry.index
                 let presentationData = peerEntry.presentationData
@@ -1294,7 +1303,7 @@ public final class ChatListNode: ListViewImpl {
         if let chatListView = self.chatListView {
             return chatListView.filteredEntries.compactMap { item -> EnginePeer.Id? in
                 switch item.stableId {
-                case .Header, .Hole, .SideListAllThreads:
+                case .Header, .Hole, .SideListAllThreads, .LocalAssistant:
                     return nil
                 case let .PeerId(value):
                     return EnginePeer.Id(value)
@@ -1958,6 +1967,13 @@ public final class ChatListNode: ListViewImpl {
         nodeInteraction.openSideListAllThreads = { [weak self] in
             self?.sideListAllThreadsSelected?()
         }
+        nodeInteraction.openLocalAssistant = { [weak self] in
+            guard let self, !self.currentState.editing,
+                  let controller = self.context.sharedContext.makeLocalAIAssistantController(context: self.context) else {
+                return
+            }
+            self.push?(controller)
+        }
         
         let viewProcessingQueue = self.viewProcessingQueue
         
@@ -2540,6 +2556,16 @@ public final class ChatListNode: ListViewImpl {
                 entries = [.HeaderEntry]
             }
             
+            let assistantIsRoot = location == .chatList(groupId: .root)
+            let assistantIsChatList: Bool
+            if case .chatList = mode { assistantIsChatList = true } else { assistantIsChatList = false }
+            entries = chatListEntriesWithLocalAssistant(entries,
+                identity: LocalAssistantIdentity(accountRecordId: context.account.id.int64),
+                presentationData: state.presentationData,
+                visible: LocalAssistantListPolicy.isVisible(isRoot: assistantIsRoot, isChatList: assistantIsChatList,
+                    hasLater: update.list.hasLater, isPreviewing: previewing, isInline: isInlineMode, isSideList: isSideList),
+                enabled: !state.editing)
+
             let processedView = ChatListNodeView(originalList: update.list, filteredEntries: entries, isLoading: isLoading, filter: filter)
             let previousView = previousView.swap(processedView)
             let previousState = previousState.swap(state)
@@ -2975,6 +3001,14 @@ public final class ChatListNode: ListViewImpl {
                 return .single(false)
             }
             
+            // The local entry must never become a source/target for a cloud pin RPC.
+            if case .LocalAssistant = filteredEntries[filteredEntries.count - 1 - fromIndex] {
+                return .single(false)
+            }
+            if case .LocalAssistant = filteredEntries[filteredEntries.count - 1 - toIndex] {
+                return .single(false)
+            }
+
             switch strongSelf.location {
             case let .chatList(groupId):
                 let fromEntry = filteredEntries[filteredEntries.count - 1 - fromIndex]
@@ -3548,8 +3582,12 @@ public final class ChatListNode: ListViewImpl {
                         }
                     }
                 
+                    let hasLocalAssistant = transition.chatListView.filteredEntries.contains(where: { entry in
+                        if case .LocalAssistant = entry { return true }
+                        return false
+                    })
                     let isEmptyState: ChatListNodeEmptyState
-                    if transition.chatListView.isLoading {
+                    if transition.chatListView.isLoading && !hasLocalAssistant {
                         isEmptyState = .empty(isLoading: true, hasArchiveInfo: hasArchiveInfo)
                     } else if isEmpty {
                         isEmptyState = .empty(isLoading: isLoading, hasArchiveInfo: false)
@@ -3579,11 +3617,11 @@ public final class ChatListNode: ListViewImpl {
                                 } else {
                                     break loop
                                 }
-                            case .ArchiveIntro, .EmptyIntro, .SectionHeader, .HeaderEntry, .AdditionalCategory, .TopPeer:
+                            case .ArchiveIntro, .EmptyIntro, .SectionHeader, .HeaderEntry, .AdditionalCategory, .TopPeer, .LocalAssistant:
                                 break
                             }
                         }
-                        isEmptyState = .notEmpty(containsChats: containsChats || hasArchive, onlyArchive: hasArchive && !containsChats, onlyGeneralThread: hasGeneral && threadCount == 1)
+                        isEmptyState = .notEmpty(containsChats: containsChats || hasArchive, onlyArchive: hasArchive && !containsChats && !hasLocalAssistant, onlyGeneralThread: hasGeneral && threadCount == 1)
                     }
                     
                     var insertedPeerIds: [EnginePeer.Id] = []

@@ -2540,6 +2540,11 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return ChatListControllerImpl(context: context, location: location, controlsHistoryPreload: controlsHistoryPreload, hideNetworkActivityStatus: hideNetworkActivityStatus, previewing: previewing, enableDebugActions: enableDebugActions)
     }
     
+    public func makeLocalAIAssistantController(context: AccountContext) -> ViewController? {
+        // New instance per navigation, bound to this AccountContext; no global history cache.
+        return makeNativeLocalAIAssistantController(context: context)
+    }
+
     public func makePeerSelectionController(_ params: PeerSelectionControllerParams) -> PeerSelectionController {
         return PeerSelectionControllerImpl(params)
     }
