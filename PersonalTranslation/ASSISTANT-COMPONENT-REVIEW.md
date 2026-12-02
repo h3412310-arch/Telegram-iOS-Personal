@@ -43,6 +43,44 @@
 3. `ci/assistant-component-preflight.sh` 是可独立运行的macOS无Secrets组件预检：两个包XCTest、ManualAITranslation iOS Simulator build、集成源码Apple Swift parse。**parse不是SettingsUI/TelegramUI类型检查**；这两个集成处仍需其真实Bazel图的编译或后续完整构建。
 4. 未运行：组件macOS CI、真机界面/键盘/后台流取消/主题变化、真实供应商资格/401结果、完整Telegram编译/IPA。不要启动3小时全包来代替先做组件预检。
 
-## 单独 Actions 测试建议（只方案，未注册或启动）
+## 2026-12-03 冻结验收矩阵（覆盖上文旧交付/分期表述）
+
+**交付规则：当前稳定性补丁仅本地提交，不推送、不启动组件或整包 workflow、不发布单项 IPA。所有已确认需求统一整合、逐项验收后只交付一个最终包。源码/测试存在不等于编译、设备、服务验收通过。**
+
+录屏 `video_003D4DFA.mp4` 的关键帧证明：初始确有 AI 助手页、供应商/授权/工具/发送；打开工具后背景变小飞机，再变设置首页，popover 仍在。不能再把“聊天从未挂载”定为事实，也不能称 App 整体卡死（背景导航仍可操作）。`Display/Source/ViewController.swift` 的 UIKit `present` 重定向 window root，`dismiss(animated:)` 在 TG 导航中是 `filterController`；旧助手直接 UIKit present 且无 owner 清理，构成与录屏吻合的确定危险路径。哪一次 UIKit 内部回调实际进入哪级 presenter，仍需设备观测，未做堆栈采样，不宣称已证明死锁。build20 的 No events 是未埋点，不是无卡顿证明；启动 phase 12 terminating 不是 crash 证明。
+
+本地补丁：UIKit 子 VC 挂载移至原生 `viewDidLoad`，显式桥接 TG 手动 appearance 与 UIKit child，遵守 ignoreAppearanceMethodInvocations；覆盖 UIKit dismiss 仅关闭本 owner overlay，TG 原生无参数 dismiss/back 不变。presentation 要求真正显示、同 window、TG 栈顶、单实例；当前上下文、iPad 正确 anchor/禁止背景穿透；菜单关闭/取消/后台/导航离开清理及迟到任务 generation 作废。`viewWillLeaveNavigation` 结束输入；交互返回取消后允许重新打开菜单，不恢复已取消请求。底部仅由 UIKit keyboardLayoutGuide 处理，不重复扣 intrinsic bottom；浅色输入框有边界。新增受控事件和 off-main 可取消工具投影，快照只拷贝 ring 时持锁，格式化与 Bundle 读取在锁外。所有这些**仍待 Apple 类型检查及设备验证**。
+
+状态：`源码已有`=只说明实现存在；`本轮修补待验`=本轮修改但无设备结论；`未完成`=最终交付 blocker；`真实联调待验`=不能用合成测试承诺服务授权成功。
+
+| 冻结项 | 当前事实 / 状态 | 最终验收门槛 |
+|---|---|---|
+| TG 聊天列表固定置顶本机 AI 会话 | **未完成**；仍只有小飞机设置入口 | 独立本地稳定 namespace/id、按账号隔离；复用 TG List row/置顶视觉和点击导航；不造远端 peer/bot，不需 BotFather，不写云端 pinned order，不挤占/重排真实置顶，不将正文写 TG/收藏；重启/切账号/搜索/文件夹行为明确 |
+| 原生导航、聊天挂载、输入键盘与菜单 owner | **本轮修补待验**；UIKit child + TG 容器，不是完整官方 ChatController | iPhone/iPad 横竖屏/分屏，键盘开关/交互收起，菜单选中/关闭/点外部/快速重入、返回/交互 pop 取消、后台回来均无跨页残留，无导航误 pop；不得以空白占位替代聊天 |
+| 中文工具与有效本机卡片 | 中文账号安全摘要/应用与系统信息/本机安全诊断摘要已有；新增来源、权限边界、外发策略字段；仍属窄投影 | 三工具都能运行/取消/完成，卡片内联；无身份/手机号/ID/session/凭据/正文；普通聊天默认不含卡片，外发只含本次明确同意字段；更丰富有效诊断仍待完善，不把 HTTP 行计数冒称完整日志 |
+| Minis 稳定流式呈现与自然原生工具菜单 | **未完成参考整合**；现有 SSE consumer/50ms节流不是已移植 Minis coordinator | stable block/toolID、final flush、取消和渲染状态分离；TG 原生 ActionSheet/ContextController owner context 优先，减少突兀模态；弱网/大流/停止/离开/回入无旧输出污染 |
+| OA / Codex / Kelivo 导入与协议矩阵 | 描述符 ZIP 兼容/有界读取已有；并非所有厂商 OAuth 通用 | 分别验证两份用户归档描述符，apiKeyBearer + Chat Completions/Responses、Codex oauthBearer、oauthRefreshGrant 支持范围；未知协议/路由 fail closed；不读/打印真实秘密，不擅自刷新或收费重放 |
+| expiry / 401 可行动诊断 | 现有有限分类；另 worktree `flow-codex` 并行补充，**未合入本提交** | 过期与远端401分开，清晰导向重新授权/更换有效凭据/协议检查；401不证明服务资格；**真实有效授权联调待验**，不得承诺修 UI 后401自然消失 |
+| 真正聊天 SSE 与停止 | 源码已有有界增量 transport/终态校验/停止；Swift合成及设备尚待统一执行 | UTF-8分片、Chat Completion stop+DONE、Responses completed/final一致；EOF/failed/tool finish 不成功；停止/切页/后台取消transport及迟到render，无自动重试/切换付费 |
+| 双翻译官方 + 独立 AI | 源码已有并列入口、同一registry；独立AI翻译仍是有界完整结果，非增量SSE | 官方权限/地区/订阅/RPC不变；AI明确外发scope，不fallback或双发；secret/protected/ephemeral/验证码/服务敏感来源先本机拒绝；原生自然结果UI和停止实测 |
+| 模型受限只读工具循环 | **未完成**；当前 tools=[]，模型输出不能执行工具；用户手点工具不等于function calling | typed whitelist + schema/轮数/字节/超时上限，逐工具授权范围与结果隔离，取消/错误明确；模型绝无发删TG消息、钱包、登录、安全修改、任意文件/shell权限；未获本次同意不得自动上传本机卡片 |
+| 明确换肤任务后的安全免费主题/壁纸获取、应用、撤销 | **未完成**；当前只跟随现有主题颜色 | 仅用户明确换肤任务启动联网，免费/HTTPS可信源/兼容格式/大小hash约束、不执行脚本；复用TG主题engine，保存旧状态、一次操作可撤销，取消/失败恢复；不自动购买、不新增第三方权限 |
+| 批删 UI 去扫描遮挡与成功窗，保留一次原生确认 | 本分支**未实现新改动**；`flow-codex` 并行处理，待父合入 | 不遮挡扫描、不弹多次成功窗，一次原生明确确认；当前会话/作者/可撤回范围/限流/取消/未知在途保守处理原安全门禁完整保留；不得真实删除作冒烟 |
+| 猫咪上传/下载开关与统一日志 | 原 scoped transfer 与设置入口保留、源回归通过；新跨模块统一观测**未完成** | 开关有效且只影响受审路径，原推送/加密/CDN/Rust隔离不变；读工具、授权、导入、翻译、外观、加速固定事件关联；不把本轮助手事件冒称已覆盖全部模块 |
+| 诊断与发布完整性 | 本轮助手固定事件已加：open/view_ready/menu_open/menu_dismiss/readonly_tool_start/finish/cancel/error，加拒绝呈现事件；内存有界 | 固定枚举字段，无secret/身份/正文/任意error文本；人工导出范围清楚，非crash收集器；71精确摘要、固定祖先、资源/Metal/ZIP门禁全部通过；合并后一次整合组件/生产测试+设备矩阵后才发唯一包 |
+
+### Minis 来源与许可冻结
+
+官方完整源码：`https://github.com/OpenMinis/OpenMinis`，固定 `1a71df0f381cefde80bf912b723de6f9831bc177`，GPLv3（父代理已核实；独立审查位于 `/var/minis/workspace/minis-source-review/`）。参考点：`ChatModels` 稳定 block/tool ID，`MessageListV3Coordinator` 与 `Streaming.swift` 的合并刷新/final flush，`AIChatViewModel` Lifecycle/Cancel 的离开 latch 及 render/task 分离。**本轮没有复制其源码**。后续若复制/改编要保留版权/许可/来源及修改说明并履行对应源码义务。TG 容器优先；Minis iOS26.2/Swift6 不能整套引进 TG iOS15，不导入 iSH/Agent/shell 框架，不增加工具权限。
+
+### 合并与统一验证顺序（不是批准单项构建）
+
+1. 先合本轮稳定性提交：原生容器、聊天菜单/取消、诊断及测试、精确摘要。当前基于本地 `36dee6a618`，其 source tree 与已发布 build20 的审阅 tree 对齐；远端含独立 CI 祖先修复，不 reset/覆盖远端。
+2. 父代理再合 `flow-codex` 的批删 UI/401。若同时编辑 `Diagnostics.swift`、诊断/聊天测试、reviewed hash gate，逐段保留两侧语义，最后统一计算摘要；不得以 ours/theirs 覆掉另一补丁。
+3. 独立完成本地置顶 row、原生工具菜单/稳定呈现、受限工具循环、主题应用撤销等未完成 blocker，再审协议支持矩阵；保留本轮安全边界。
+4. 所有功能收齐后一次执行整合 macOS package XCTest、iOS组件build、SettingsUI/TelegramUI/ChatList真实依赖图类型检查；parse 不替代类型检查。真实授权联调只在明确有效授权范围内，不通过付费探测或删除/钱包动作验证。
+5. 统一设备验收、生产构建/Metal/ZIP检查；出错回源码修复，最终只交付一个整合 IPA。原 workflow 的旧 SHA/tree 必须在父代理合并完后改成**准确最终commit/tree**，不能从旧 `70ccf1d...` 启动；不让CI dirty checkout覆盖工作树。
+
+## 历史组件 Actions 建议（已被上面统一交付规则约束；本轮不注册/启动）
 
 在现有受审master workflow之外另设 `workflow_dispatch` 组件workflow，`permissions: contents: read`，macOS runner，30分钟上限，`checkout persist-credentials:false, submodules:false`；以已审feature完整40位SHA作为唯一checkout ref，验证checkout SHA后执行 `bash ci/assistant-component-preflight.sh`。不引入/读取/覆盖已有Secrets，不建Bazel、不archive、不上传IPA/源码日志包、不付费模型请求。只在组件通过后，由父agent审阅native集成类型检查，再决定整包。原GitHub jobs1/Swift1/JVM2GiB、Codemagic profile、Metal真AIR/只读mount、ZipInfo/MachO、固定祖先与61条既有审计路径均保留；哈希仅更新本轮确实审阅修改并追加新文件。

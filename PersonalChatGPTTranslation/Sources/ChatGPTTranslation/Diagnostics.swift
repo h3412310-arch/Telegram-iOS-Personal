@@ -26,7 +26,16 @@ public enum SIWCImportSkipReason: String { case nativeProtocol = "native_protoco
 
 public enum SIWCDeletionEntrySource: Int { case messageDeleteMenu = 1 }
 
+public enum SIWCAssistantMenu: String { case tools, provider, model, consent, management, copy }
+public enum SIWCAssistantTool: String { case account, app, diagnostics }
+public enum SIWCAssistantUIState: String { case visible, detached, busy, background, cancelled, left }
+
 public enum SIWCDiagnosticEvent: String {
+    case assistantOpen = "assistant_open", assistantViewReady = "assistant_view_ready"
+    case assistantMenuOpen = "assistant_menu_open", assistantMenuDismiss = "assistant_menu_dismiss"
+    case assistantReadonlyToolStart = "assistant_readonly_tool_start", assistantReadonlyToolFinish = "assistant_readonly_tool_finish"
+    case assistantReadonlyToolCancel = "assistant_readonly_tool_cancel", assistantReadonlyToolError = "assistant_readonly_tool_error"
+    case assistantPresentationRejected = "assistant_presentation_rejected"
     case providerImportPickerPresented, providerImportSelected, providerImportCancelled
     case providerImportReadStart, providerImportReadSucceeded, providerImportParseStart, providerImportCopyCleanupFailed
     case providerImportPreview, providerImportSaved, providerImportSaveFailed, providerImportRejected, providerImportSkipped, importedRequest
@@ -72,10 +81,15 @@ public final class SIWCDiagnostics {
                        entrySource: SIWCDeletionEntrySource? = nil, apiFailure: SIWCAPITranslationFailure? = nil, walletFailure: SIWCWalletFailure? = nil, importFailure: SIWCProviderImportFailure? = nil,
                        archiveFailure: SIWCArchiveFailure? = nil, importedProtocol: SIWCImportedProtocol? = nil,
                        authKind: SIWCImportedAuth? = nil, endpointClass: SIWCImportedEndpoint? = nil,
-                       skipReason: SIWCImportSkipReason? = nil, authorizationPresent: Bool? = nil, accountPresent: Bool? = nil) {
+                       skipReason: SIWCImportSkipReason? = nil, authorizationPresent: Bool? = nil, accountPresent: Bool? = nil,
+                       assistantMenu: SIWCAssistantMenu? = nil, assistantTool: SIWCAssistantTool? = nil,
+                       assistantState: SIWCAssistantUIState? = nil) {
         // No arbitrary error string, domain, userInfo or server message is ever formatted.
         let time = ISO8601DateFormatter().string(from: Date())
         var fields = [time, event.rawValue]
+        if let assistantMenu { fields.append("assistant_menu=\(assistantMenu.rawValue)") }
+        if let assistantTool { fields.append("assistant_tool=\(assistantTool.rawValue)") }
+        if let assistantState { fields.append("assistant_state=\(assistantState.rawValue)") }
         if let http = http, (100...599).contains(http) { fields.append("http=\(http)") }
         if let error = error {
             // Cross-module typed API failures must not degrade to NSError/unclassified_failure.
@@ -131,7 +145,7 @@ public final class SIWCDiagnostics {
         if let apiFailure { fields.append("api_error=\(apiFailure.rawValue)") }
         if let walletFailure { fields.append("wallet_error=\(walletFailure.rawValue)") }
         if let importFailure { fields.append("import_error=\(importFailure.rawValue)") }
-        let important = error != nil || apiFailure != nil || walletFailure != nil || importFailure != nil || event.rawValue.hasPrefix("groupFailure")
+        let important = error != nil || apiFailure != nil || walletFailure != nil || importFailure != nil || event.rawValue.hasPrefix("groupFailure") || event == .assistantReadonlyToolError
         fields.append("level=\(important ? "error" : (event == .groupWaiting ? "warning" : "info"))")
         let row = "\(sequence) " + fields.joined(separator: " ")
         rows.append(row)
@@ -142,7 +156,12 @@ public final class SIWCDiagnostics {
         if rows.count > Self.capacity { rows.removeFirst(rows.count - Self.capacity) }
     }
     public func snapshot() -> String {
-        lock.lock(); defer { lock.unlock() }
+        // Copy the bounded ring under lock; formatting/Bundle reads never hold it.
+        lock.lock()
+        let rows = self.rows
+        let errorRows = self.errorRows
+        let sequence = self.sequence
+        lock.unlock()
         return """
         ChatGPT translation / own-group-deletion safe diagnostics v2
         Local memory only; last 160 events plus 24 retained error summaries; cleared on app restart or manual clear.

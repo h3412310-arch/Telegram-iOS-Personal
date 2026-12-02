@@ -90,6 +90,14 @@ public enum AssistantReadTool: String, CaseIterable {
     case getAccountSummary = "get_account_summary"
     case getAppInfo = "get_app_info"
     case getSafeDiagnostics = "get_safe_diagnostics"
+
+    public var displayName: String {
+        switch self {
+        case .getAccountSummary: return "账号安全摘要"
+        case .getAppInfo: return "应用与系统信息"
+        case .getSafeDiagnostics: return "本机安全诊断摘要"
+        }
+    }
 }
 
 // Typed, deliberately narrow projection. No account IDs/names/phones, credential store,
@@ -112,9 +120,11 @@ public struct AssistantLocalInfo {
     public func read(_ tool: AssistantReadTool, controlledSnapshot: String = "") -> [String: String] {
         switch tool {
         case .getAccountSummary:
-            return ["account_selected": accountSelected ? "true" : "false", "premium": premium.map { $0 ? "true" : "false" } ?? "unknown"]
+            return ["account_selected": accountSelected ? "true" : "false", "premium": premium.map { $0 ? "true" : "false" } ?? "unknown",
+                "source": "local_engine_projection", "chat_history": "not_read", "account_writes": "not_available"]
         case .getAppInfo:
-            return ["version": numeric(version), "build": numeric(build), "system_major": String(max(0, min(99, systemMajor)))]
+            return ["version": numeric(version), "build": numeric(build), "system_major": String(max(0, min(99, systemMajor))),
+                "assistant_tools": "local_readonly", "external_send": "explicit_per_request_consent", "diagnostics_storage": "memory_only"]
         case .getSafeDiagnostics:
             // Count only fixed status markers from the existing bounded controlled ring.
             // Never return the snapshot itself, startup report, error descriptions or filenames.

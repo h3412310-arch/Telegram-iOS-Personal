@@ -127,14 +127,16 @@ final class AssistantChatTests: XCTestCase {
     func testOnlyTypedReadOnlyToolsAndSanitizedDiagnostics() {
         XCTAssertEqual(Set(AssistantReadTool.allCases.map(\.rawValue)), ["get_account_summary", "get_app_info", "get_safe_diagnostics"])
         let info = AssistantLocalInfo(accountSelected: true, premium: nil, version: "1.2.3", build: "19", systemMajor: 26)
-        XCTAssertEqual(info.read(.getAccountSummary), ["account_selected": "true", "premium": "unknown"])
-        XCTAssertEqual(info.read(.getAppInfo), ["version": "1.2.3", "build": "19", "system_major": "26"])
+        XCTAssertEqual(info.read(.getAccountSummary), ["account_selected": "true", "premium": "unknown", "source": "local_engine_projection", "chat_history": "not_read", "account_writes": "not_available"])
+        XCTAssertEqual(info.read(.getAppInfo), ["version": "1.2.3", "build": "19", "system_major": "26", "assistant_tools": "local_readonly", "external_send": "explicit_per_request_consent", "diagnostics_storage": "memory_only"])
+        XCTAssertEqual(AssistantReadTool.allCases.map(\.displayName), ["账号安全摘要", "应用与系统信息", "本机安全诊断摘要"])
         let snapshot = "synthetic-secret-never-send http=401\nhttp=200\nhttp=4019\nresponse_http=401"
         let fields = info.read(.getSafeDiagnostics, controlledSnapshot: snapshot)
         XCTAssertEqual(fields["http_401_lines"], "1"); XCTAssertEqual(fields["http_200_lines"], "1")
         XCTAssertFalse(fields.values.contains(where: { $0.contains("synthetic-secret") }))
         let unsafe = AssistantLocalInfo(accountSelected: true, premium: true, version: "synthetic-token-value", build: "../bad", systemMajor: -42)
-        XCTAssertEqual(unsafe.read(.getAppInfo), ["version": "unknown", "build": "unknown", "system_major": "0"])
+        let sanitized = unsafe.read(.getAppInfo)
+        XCTAssertEqual(sanitized["version"], "unknown"); XCTAssertEqual(sanitized["build"], "unknown"); XCTAssertEqual(sanitized["system_major"], "0")
         XCTAssertNil(AssistantReadTool(rawValue: "delete_messages")); XCTAssertNil(AssistantReadTool(rawValue: "apply_theme"))
     }
     func testExactServiceConsumesSyntheticChunksAndDoesNotReplay401() async throws {

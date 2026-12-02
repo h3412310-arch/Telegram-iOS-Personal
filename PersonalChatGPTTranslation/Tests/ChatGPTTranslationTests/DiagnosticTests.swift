@@ -1,5 +1,41 @@
+import Foundation
 import XCTest
 @testable import ChatGPTTranslation
+
+final class AssistantLifecycleDiagnosticTests: XCTestCase {
+    func testLifecycleEventsUseOnlyClosedFields() {
+        let log = SIWCDiagnostics()
+        log.record(.assistantOpen)
+        log.record(.assistantViewReady, assistantState: .visible)
+        log.record(.assistantMenuOpen, assistantMenu: .tools, assistantState: .visible)
+        log.record(.assistantMenuDismiss, assistantMenu: .tools, assistantState: .cancelled)
+        log.record(.assistantReadonlyToolStart, assistantTool: .diagnostics)
+        log.record(.assistantReadonlyToolFinish, assistantTool: .diagnostics)
+        log.record(.assistantReadonlyToolCancel, assistantTool: .app, assistantState: .background)
+        log.record(.assistantReadonlyToolError, assistantTool: .account, assistantState: .busy)
+        let snapshot = log.snapshot()
+        for event in ["assistant_open", "assistant_view_ready", "assistant_menu_open", "assistant_menu_dismiss", "assistant_readonly_tool_start", "assistant_readonly_tool_finish", "assistant_readonly_tool_cancel", "assistant_readonly_tool_error"] {
+            XCTAssertTrue(snapshot.contains(event), event)
+        }
+        XCTAssertTrue(snapshot.contains("assistant_menu=tools assistant_state=cancelled"))
+        XCTAssertTrue(snapshot.contains("assistant_tool=account assistant_state=busy level=error"))
+        XCTAssertFalse(snapshot.contains("No events in this app session."))
+        log.clear()
+        XCTAssertTrue(log.snapshot().contains("No events in this app session."))
+    }
+    func testConcurrentSnapshotsAndEventsStayBounded() {
+        let log = SIWCDiagnostics()
+        DispatchQueue.concurrentPerform(iterations: 80) { _ in
+            log.record(.assistantReadonlyToolStart, assistantTool: .app)
+            _ = log.snapshot()
+            log.record(.assistantReadonlyToolFinish, assistantTool: .app)
+        }
+        let snapshot = log.snapshot()
+        XCTAssertEqual(snapshot.components(separatedBy: "assistant_readonly_tool_start").count - 1, 80)
+        XCTAssertEqual(snapshot.components(separatedBy: "assistant_readonly_tool_finish").count - 1, 80)
+        XCTAssertTrue(snapshot.contains("Earlier events overwritten: 0."))
+    }
+}
 
 final class DiagnosticTests: SIWCTestCase {
     func testUntrustedErrorsCannotExportSecrets() {

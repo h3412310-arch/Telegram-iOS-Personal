@@ -3,6 +3,16 @@ import UIKit
 import SwiftUI
 import ChatGPTTranslation
 
+private extension AssistantReadTool {
+    var diagnosticKind: SIWCAssistantTool {
+        switch self {
+        case .getAccountSummary: return .account
+        case .getAppInfo: return .app
+        case .getSafeDiagnostics: return .diagnostics
+        }
+    }
+}
+
 public struct AssistantChatColors {
     public let background: UIColor
     public let incoming: UIColor
@@ -16,7 +26,7 @@ public struct AssistantChatColors {
 
 // UIKit bubbles/composer embedded by SettingsUI in Telegram's native ViewController/navigation.
 // No synthetic Telegram Peer or message database entries are created for an external LLM.
-@MainActor public final class AssistantChatController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+@MainActor public final class AssistantChatController: UIViewController, UITableViewDataSource, UITableViewDelegate, UIPopoverPresentationControllerDelegate {
     private struct Row {
         var text: String
         let outgoing: Bool
@@ -40,6 +50,13 @@ public struct AssistantChatColors {
     private var backgroundObserver: NSObjectProtocol?
     private var resumeObserver: NSObjectProtocol?
     private var pendingConsent: UIAlertController?
+    private weak var activeOverlay: UIViewController?
+    private var activeMenu: SIWCAssistantMenu?
+    private var overlayTransition = false
+    private var toolTask: Task<Void, Never>?
+    private var toolGeneration = UUID()
+    private var runningTool: SIWCAssistantTool?
+    private var didReportReady = false
 
     public init(colors: AssistantChatColors, localInfo: @escaping () -> AssistantLocalInfo) {
         self.colors = colors; self.localInfo = localInfo
@@ -48,11 +65,18 @@ public struct AssistantChatColors {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     deinit {
         requestTask?.cancel()
+        toolTask?.cancel()
+        if let tool = runningTool { ChatGPTServices.authorization.diagnostics.record(.assistantReadonlyToolCancel, assistantTool: tool, assistantState: .left) }
+        if let menu = activeMenu { ChatGPTServices.authorization.diagnostics.record(.assistantMenuDismiss, assistantMenu: menu, assistantState: .left) }
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
         if let resumeObserver { NotificationCenter.default.removeObserver(resumeObserver) }
     }
     public override func viewDidLoad() {
         super.viewDidLoad()
+        // Keep UIKit alerts inside this real child. Display.ViewController deliberately
+        // redirects present to the window root and dismiss(animated:) removes a Telegram
+        // navigation entry; UIKit must never discover it as our modal context.
+        definesPresentationContext = true
         table.dataSource = self; table.delegate = self
         table.separatorStyle = .none; table.keyboardDismissMode = .interactive
         table.allowsSelection = true; table.estimatedRowHeight = 70
@@ -78,7 +102,7 @@ public struct AssistantChatColors {
         ])
         table.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(copyBubble(_:))))
         backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.stop(); self?.pendingConsent?.dismiss(animated: false); self?.pendingConsent = nil }
+            Task { @MainActor in self?.stop(); self?.closeOverlay(state: .background) }
         }
         resumeObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.refreshProvider() }
@@ -86,12 +110,34 @@ public struct AssistantChatColors {
         updateColors(colors); refreshProvider()
     }
     public override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); refreshProvider() }
-    public override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); stop() }
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // A presented authorization sheet disappearing is not a new chat session.
+        if !didReportReady, view.window != nil, view.bounds.width > 0, view.bounds.height > 0 {
+            didReportReady = true
+            ChatGPTServices.authorization.diagnostics.record(.assistantViewReady, assistantState: .visible)
+        }
+        if activeOverlay == nil, activeMenu != nil { finishOverlay(state: .cancelled) }
+    }
+    public override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stop()
+        // Do not dismiss our own management sheet just because its presentation covers us.
+        if isMovingFromParent || parent?.isMovingFromParent == true || isBeingDismissed || parent?.isBeingDismissed == true {
+            closeOverlay(state: .left)
+        }
+    }
+    public override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if view.window == nil { closeOverlay(state: .left) }
+    }
     public func updateColors(_ colors: AssistantChatColors) {
         self.colors = colors
         guard isViewLoaded else { return }
         view.backgroundColor = colors.background; table.backgroundColor = colors.background
         input.backgroundColor = colors.incoming; input.textColor = colors.text
+        input.layer.borderWidth = 1 / UIScreen.main.scale
+        input.layer.borderColor = colors.accent.withAlphaComponent(0.3).cgColor
         notice.textColor = colors.text.withAlphaComponent(0.65)
         [send, providerButton, manage, tools].forEach { $0.tintColor = colors.accent }
         table.reloadData()
@@ -113,52 +159,153 @@ public struct AssistantChatColors {
             historyBinding = nil; providerButton.setTitle("选择供应商 / 模型", for: .normal)
         }
     }
-    private func show(_ alert: UIAlertController) {
-        if let pop = alert.popoverPresentationController { pop.sourceView = tools; pop.sourceRect = tools.bounds }
-        present(alert, animated: true)
+    private func finishOverlay(state: SIWCAssistantUIState) {
+        if let menu = activeMenu {
+            ChatGPTServices.authorization.diagnostics.record(.assistantMenuDismiss, assistantMenu: menu, assistantState: state)
+        }
+        activeMenu = nil; activeOverlay = nil; overlayTransition = false; pendingConsent = nil
+    }
+    private func closeOverlay(state: SIWCAssistantUIState) {
+        let overlay = activeOverlay
+        finishOverlay(state: state)
+        overlay?.dismiss(animated: false)
+    }
+    public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        if presentationController.presentedViewController === activeOverlay { finishOverlay(state: .cancelled) }
+    }
+    public func popoverPresentationControllerDidDismissPopover(_ popoverPresentationController: UIPopoverPresentationController) {
+        if popoverPresentationController.presentedViewController === activeOverlay { finishOverlay(state: .cancelled) }
+    }
+    @discardableResult private func show(_ controller: UIViewController, menu: SIWCAssistantMenu, anchor: UIView) -> Bool {
+        // Never let UIKit walk up from an invisible child to the Settings presenter.
+        guard didReportReady, isViewLoaded, view.window != nil, parent?.viewIfLoaded?.window === view.window,
+              parent?.navigationController?.topViewController === parent,
+              view.bounds.width > 0, view.bounds.height > 0, !isBeingDismissed,
+              UIApplication.shared.applicationState == .active else {
+            ChatGPTServices.authorization.diagnostics.record(.assistantPresentationRejected, assistantMenu: menu, assistantState: .detached)
+            return false
+        }
+        guard !overlayTransition, activeOverlay == nil, presentedViewController == nil,
+              parent?.presentedViewController == nil else {
+            ChatGPTServices.authorization.diagnostics.record(.assistantPresentationRejected, assistantMenu: menu, assistantState: .busy)
+            return false
+        }
+        // .overCurrentContext respects this UIKit child's definesPresentationContext,
+        // unlike an automatic sheet promoted to Telegram's root navigation presenter.
+        if let alert = controller as? UIAlertController, alert.preferredStyle == .actionSheet,
+           UIDevice.current.userInterfaceIdiom == .pad {
+            controller.modalPresentationStyle = .popover
+        } else {
+            controller.modalPresentationStyle = .overCurrentContext
+        }
+        if let pop = controller.popoverPresentationController {
+            pop.sourceView = anchor; pop.sourceRect = anchor.bounds; pop.delegate = self
+            pop.passthroughViews = []
+        }
+        activeOverlay = controller; activeMenu = menu; overlayTransition = true
+        controller.presentationController?.delegate = self
+        ChatGPTServices.authorization.diagnostics.record(.assistantMenuOpen, assistantMenu: menu, assistantState: .visible)
+        present(controller, animated: true) { [weak self, weak controller] in
+            guard let self, self.activeOverlay === controller else { return }
+            self.overlayTransition = false
+        }
+        return true
+    }
+    private func action(_ title: String, style: UIAlertAction.Style = .default, perform: (() -> Void)? = nil) -> UIAlertAction {
+        UIAlertAction(title: title, style: style) { [weak self] _ in
+            guard let self else { return }
+            let overlay = self.activeOverlay
+            // Wait for dismissal completion before presenting a follow-up model/consent sheet.
+            overlay?.dismiss(animated: true) { [weak self] in
+                guard let self, self.activeOverlay === overlay else { return }
+                self.finishOverlay(state: style == .cancel ? .cancelled : .visible)
+                guard self.viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
+                perform?()
+            }
+        }
     }
     @objc private func managePressed() {
-        guard requestTask == nil else { return }
+        guard requestTask == nil, toolTask == nil else { return }
         // Single provider registry/Keychain management UI; not a second configuration form.
-        let controller = UIHostingController(rootView: NavigationView { AIAssistantSettingsView() })
-        present(controller, animated: true)
+        let controller = UIHostingController(rootView: NavigationView {
+            AIAssistantSettingsView().toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { [weak self] in self?.closeOverlay(state: .cancelled) }
+                }
+            }
+        })
+        show(controller, menu: .management, anchor: manage)
     }
     @objc public func chooseProvider() {
-        guard requestTask == nil else { return }; refreshProvider()
+        guard requestTask == nil, toolTask == nil else { return }; refreshProvider()
         let alert = UIAlertController(title: "供应商（切换会清空本窗口上下文）", message: nil, preferredStyle: .actionSheet)
         for p in store.providers {
-            alert.addAction(UIAlertAction(title: p.name, style: .default) { [weak self] _ in self?.chooseModel(p) })
+            alert.addAction(action(p.name) { [weak self] in self?.chooseModel(p) })
         }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel)); show(alert)
+        alert.addAction(action("取消", style: .cancel)); show(alert, menu: .provider, anchor: providerButton)
     }
     private func chooseModel(_ p: ImportedProvider) {
         let alert = UIAlertController(title: "选择模型", message: "只显示已导入的前128个模型；其他模型可在授权管理选择。选择不会发起网络请求。", preferredStyle: .actionSheet)
         for model in p.models.prefix(128) {
-            alert.addAction(UIAlertAction(title: model, style: .default) { [weak self] _ in
+            alert.addAction(action(model) { [weak self] in
                 guard let self else { return }
                 var next = p; next.selectedModel = model; self.store.update(next)
                 UserDefaults.standard.set(next.id, forKey: "personalAI.importedSelection"); self.refreshProvider()
             })
         }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel)); show(alert)
+        alert.addAction(action("取消", style: .cancel)); show(alert, menu: .model, anchor: providerButton)
     }
     @objc private func toolsPressed() {
+        if toolTask != nil { cancelReadTool(); return }
         guard requestTask == nil else { return }
-        let alert = UIAlertController(title: "本机只读工具", message: "模型不能调用或提升权限；卡片默认仅本机可看。外观网络工具尚未实现。", preferredStyle: .actionSheet)
+        let alert = UIAlertController(title: "本机只读工具", message: "仅读取下面列出的本地安全摘要，不读取聊天、手机号、账号标识或凭据。卡片默认只留在本机，外发需另行明确同意。", preferredStyle: .actionSheet)
         for tool in AssistantReadTool.allCases {
-            alert.addAction(UIAlertAction(title: tool.rawValue, style: .default) { [weak self] _ in
-                guard let self else { return }
-                let snapshot = tool == .getSafeDiagnostics ? ChatGPTServices.authorization.diagnostics.snapshot() : ""
-                let fields = self.localInfo().read(tool, controlledSnapshot: snapshot)
-                self.reserveRows(1)
-                self.rows.append(Row(text: "本地只读 · " + tool.rawValue + "\n" + self.cardText(fields) + "\n未发送；点此查看本次外发范围", outgoing: false, card: fields))
-                self.reload()
-            })
+            alert.addAction(action(tool.displayName) { [weak self] in self?.runReadTool(tool) })
         }
-        alert.addAction(UIAlertAction(title: "清空本窗口对话", style: .destructive) { [weak self] _ in
+        alert.addAction(action("清空本窗口对话", style: .destructive) { [weak self] in
             self?.history.removeAll(); self?.rows.removeAll(); self?.input.text = ""; self?.reload()
         })
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel)); show(alert)
+        // UIKit popovers hide .cancel actions: keep an in-popover close action as well.
+        alert.addAction(action("关闭菜单", style: .default))
+        alert.addAction(action("取消", style: .cancel)); show(alert, menu: .tools, anchor: tools)
+    }
+    private func runReadTool(_ tool: AssistantReadTool) {
+        guard toolTask == nil, requestTask == nil, viewIfLoaded?.window != nil else {
+            ChatGPTServices.authorization.diagnostics.record(.assistantReadonlyToolError, assistantTool: tool.diagnosticKind, assistantState: .busy)
+            return
+        }
+        let token = UUID(); toolGeneration = token; runningTool = tool.diagnosticKind
+        let info = localInfo()
+        ChatGPTServices.authorization.diagnostics.record(.assistantReadonlyToolStart, assistantTool: tool.diagnosticKind)
+        tools.setTitle("取消工具", for: .normal)
+        // Bounded snapshot formatting and projection never execute on the UI actor.
+        let worker = Task.detached(priority: .userInitiated) {
+            let snapshot = tool == .getSafeDiagnostics ? ChatGPTServices.authorization.diagnostics.snapshot() : ""
+            try Task.checkCancellation()
+            let fields = info.read(tool, controlledSnapshot: snapshot)
+            try Task.checkCancellation()
+            return fields
+        }
+        toolTask = Task { [weak self] in
+            do {
+                let fields = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+                guard let self, self.toolGeneration == token else { return }
+                self.reserveRows(1)
+                self.rows.append(Row(text: "本地只读 · " + tool.displayName + "\n" + self.cardText(fields) + "\n未发送；点此查看本次外发范围", outgoing: false, card: fields))
+                self.finishReadTool(.assistantReadonlyToolFinish)
+                self.reload()
+            } catch {
+                guard let self, self.toolGeneration == token else { return }
+                self.finishReadTool(error is CancellationError ? .assistantReadonlyToolCancel : .assistantReadonlyToolError)
+            }
+        }
+    }
+    private func finishReadTool(_ event: SIWCDiagnosticEvent) {
+        if let tool = runningTool { ChatGPTServices.authorization.diagnostics.record(event, assistantTool: tool) }
+        runningTool = nil; toolTask = nil; tools.setTitle("只读工具", for: .normal)
+    }
+    private func cancelReadTool() {
+        toolGeneration = UUID(); toolTask?.cancel(); finishReadTool(.assistantReadonlyToolCancel)
     }
     private func cardText(_ fields: [String: String]) -> String {
         fields.keys.sorted().map { "\($0): \(fields[$0] ?? "")" }.joined(separator: "\n")
@@ -169,20 +316,19 @@ public struct AssistantChatColors {
         confirm(turns: history + [AssistantTurn(role: .user, text: text)], card: false)
     }
     private func confirm(turns: [AssistantTurn], card: Bool) {
-        guard requestTask == nil else { return }; refreshProvider()
+        guard requestTask == nil, toolTask == nil else { return }; refreshProvider()
         guard let p = provider, !p.selectedModel.isEmpty else { notice.text = "请先导入并选择供应商和模型。"; return }
         // Never send old-provider history if management changed while the composer was visible.
         guard card || turns.dropLast().elementsEqual(history) else { notice.text = "模型已变更，请重新发送。"; return }
         do { try AssistantRequest.validate(turns) } catch { notice.text = AssistantChatService.safeFailure(error); return }
         let scope = card ? "仅以下卡片字段（不含其他对话；结果不加入后续上下文）：\n" + (turns.last?.text ?? "") : "本窗口 \(turns.count) 条手写对话及已完成助手回复，合计 \(turns.reduce(0) { $0 + $1.text.utf8.count }) UTF-8 字节。不含本地卡片或 Telegram 历史。"
         let alert = UIAlertController(title: "确认本次外发", message: "服务：\(p.name)\n接收域名：\(URL(string: p.endpoint)?.host ?? "")\n模型：\(p.selectedModel)\n\(scope)\nAPI可能计费，Codex可能消耗计划额度。不会自动重试或切换。", preferredStyle: .alert)
-        pendingConsent = alert
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in self?.pendingConsent = nil })
-        alert.addAction(UIAlertAction(title: "仅本次发送", style: .default) { [weak self] _ in
+        alert.addAction(action("取消", style: .cancel))
+        alert.addAction(action("仅本次发送") { [weak self] in
             guard let self, self.requestTask == nil, UIApplication.shared.applicationState == .active else { return }
             self.pendingConsent = nil; self.start(provider: p, turns: turns, card: card)
         })
-        show(alert)
+        if show(alert, menu: .consent, anchor: send) { pendingConsent = alert }
     }
     private func start(provider p: ImportedProvider, turns: [AssistantTurn], card: Bool) {
         let token = UUID(); generation = token
@@ -213,7 +359,19 @@ public struct AssistantChatColors {
         guard generation == token, rows.indices.contains(index) else { return }
         rows[index].text = text; reload()
     }
+    public func dismissUIKitOverlay(animated: Bool, completion: (() -> Void)? = nil) {
+        let overlay = activeOverlay
+        finishOverlay(state: .cancelled)
+        if let overlay { overlay.dismiss(animated: animated, completion: completion) }
+        else { completion?() }
+    }
+    public func leaveNavigation() {
+        viewIfLoaded?.endEditing(true)
+        stop()
+        closeOverlay(state: .left)
+    }
     public func stop() {
+        cancelReadTool()
         guard let task = requestTask else { return }
         generation = UUID(); task.cancel()
         if let index = rows.indices.last { rows[index].text += "\n\n[已停止，未加入后续上下文]" }
@@ -258,11 +416,11 @@ public struct AssistantChatColors {
     @objc private func copyBubble(_ recognizer: UILongPressGestureRecognizer) {
         guard recognizer.state == .began, let path = table.indexPathForRow(at: recognizer.location(in: table)) else { return }
         let alert = UIAlertController(title: "复制气泡", message: "剪贴板可能被其他App读取。", preferredStyle: .actionSheet)
-        alert.addAction(UIAlertAction(title: "复制", style: .default) { [weak self] _ in
+        alert.addAction(action("复制") { [weak self] in
             guard let self, self.rows.indices.contains(path.row) else { return }
             UIPasteboard.general.string = self.rows[path.row].text
         })
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel)); show(alert)
+        alert.addAction(action("取消", style: .cancel)); show(alert, menu: .copy, anchor: table.cellForRow(at: path) ?? table)
     }
 }
 #endif

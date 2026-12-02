@@ -48,7 +48,9 @@ class DiagnosticPrivacyTests(unittest.TestCase):
         self.assertIn('Crashes are NOT guaranteed captured', diagnostics)
     def test_real_swift_negative_tests_exist(self):
         source = (ROOT / 'PersonalChatGPTTranslation/Tests/ChatGPTTranslationTests/DiagnosticTests.swift').read_text()
-        self.assertEqual(len(re.findall(r'func test\w+', source)), 7)
+        self.assertEqual(len(re.findall(r'func test\w+', source)), 9)
+        for name in ['testLifecycleEventsUseOnlyClosedFields', 'testConcurrentSnapshotsAndEventsStayBounded']:
+            self.assertIn('func ' + name, source)
         for case in ['SENSITIVE-server-error-body', 'SENSITIVE-code-token-cookie-key-chat-body', 'modelsUnsupportedSchema', 'must not send']:
             self.assertIn(case, source)
 
