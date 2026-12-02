@@ -72,3 +72,7 @@
 工作分支 `repair/build20-minis-stream`，隔离 worktree `/var/minis/workspace/model-repair/minis-stream`，基线 `62224befac3873f2e27aa1fcb664d36e48df9656`（建立时已提交稳定 HEAD，未 stash/reset 主树）。
 
 建议父级先整合生命周期稳定性，再整合 flow-codex 鉴权，最后 cherry-pick 此窄组件提交。若 AssistantChatService 在前两步也有修改，只合并本提交的 gate 初始化、offer 和 validated final-flush 三处接线及可注入 clock；保留对方的生命周期/鉴权保护，不整文件覆盖。新增文件和许可材料可直接合并。交付同时附独立 wiring.patch，方便只对该服务做受控接线。合并后把旧组件审核文档补充为“此前未复制；本次开始真实复用此限定模块”，不要倒改历史。
+
+## 2026-12-03 整合证据适用范围
+
+独立提交 `3f3c0bc70d9b0168eb8d61a9f7bdd8af9857aefe` 已在生命周期与鉴权补丁之后合入；真实 consumer 接线保留，safeFailure 的受控鉴权分类也保留。`Tests/MinisReuse/results/validation.json` 原样保存，是合并前确已执行的外部合成证据；其 AssistantChatService 输入 hash 不再匹配合并后服务，不是本轮编译/执行成功证明。合成壳增加明确的未受测鉴权错误桩，以兼容新增类型，并提供 `--assemble-only` 供纯离线组装；本轮只执行该模式，不再次外发代码或请求外部 Compiler Explorer，也不更新旧执行结果伪造新证据。合成桩不替代独立 auth XCTest 或实际 app 模块链接。Apple XCTest/Simulator/完整 TG 编译与设备验收未执行；全依赖法律审查未完成，后续未完成主题收齐前不交付 IPA。

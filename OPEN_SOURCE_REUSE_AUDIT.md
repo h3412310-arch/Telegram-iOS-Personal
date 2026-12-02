@@ -89,3 +89,13 @@
 ## 2026-12-02 本轮助手组件与再次更新的翻译要求
 
 用户最新“两个翻译都启用”覆盖上一节移除外部AI翻译动作的决定：TG官方翻译原API/权限不变；并列的AI翻译使用唯一助手provider/model、独立翻译prompt和逐次范围同意，不自动兜底或双发，不恢复旧SIWC页面。新增最小UIKit聊天源码、真正增量有界SSE/取消/完成验证、Telegram原生导航与主题配色、三个用户点选的本地只读投影工具及卡片外发同意。不是完整Telegram ChatController/ListView移植，也没有模型自动工具循环。详见 `PersonalTranslation/ASSISTANT-COMPONENT-REVIEW.md`（实际范围、固定开源契约、未执行的XCTest/Apple编译/设备测试）。网络主题工具未实现，后续以用户明确换肤任务为权限起点，免费安全校验后允许自动应用并可撤销，不再要求每次预览确认。
+
+## Build20 三补丁统一整合记录（2026-12-03）
+
+本次以生命周期补丁 `62224befac3873f2e27aa1fcb664d36e48df9656` 为基线，依次合入鉴权/删除 UI `bb2a001c67b82b3db7de154c367e74bec7afdd5a` 与 Minis 源码改编 `3f3c0bc70d9b0168eb8d61a9f7bdd8af9857aefe`。生命周期弹层所有者、离开取消、工具 generation、安全错误指引及真正 SSE consumer 的 coalescer.offer / validated final-flush 同时保留，没有用 ours/theirs 整文件覆盖。删除扫描/完成改 inline 可取消状态，仍经一次原生明确确认；本次没有真实删除。
+
+从本次开始确有 Minis GPLv3 派生实现进入生产调用链，不再适用上文早期“未新复制第三方实现”的结论。固定官方源、逐字许可证、原文片段和修改说明见 `PersonalTranslation/MINIS-SOURCE-REUSE.md` 与 `ThirdParty/Minis/manifest.json`；Telegram 官方 GPLv2-or-later 授权依据仍保留在本文件 T 行。分发组合 covered work 须履行适用 GPLv3 的通知、对应源码、构建/安装材料等义务；全依赖闭包、渠道和安装信息审查未完成，**没有法律放行、没有发布授权结论**。
+
+原 71 条受审路径全部保留，按最终内容重算已修改摘要，并显式增审新增生产、测试、许可、来源和既有执行证据文件；固定祖先与 resource/Metal/ZIP/MachO 门禁不删除、不放宽。原 Compiler Explorer 的七项 Swift 合成执行证据只针对合并前记录的输入 hash，合并后服务已有鉴权分支变动，不能把旧证据当作本次 Apple 编译或本次 Swift 执行。本次不再次外发代码/秘密，合成壳只离线组装；本机 Python 源/变异回归不等于 Swift XCTest、iOS 编译或设备行为。
+
+未推送、未启动 CI/整包、未生成部分 IPA；置顶工具、模型只读工具循环和自动免费主题仍待其他补丁收齐后统一验收。本次未读取/请求真实模型凭据、钱包、计费或破坏性 RPC。

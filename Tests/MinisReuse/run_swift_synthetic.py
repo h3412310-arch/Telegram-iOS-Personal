@@ -1,7 +1,7 @@
 import json, pathlib, urllib.request, hashlib, sys
 # Explicit opt-in: only public source and synthetic fixtures are sent externally.
-if '--remote' not in sys.argv:
-    raise SystemExit('Pass --remote to use Compiler Explorer Swift 5.9 with synthetic data only.')
+if '--remote' not in sys.argv and '--assemble-only' not in sys.argv:
+    raise SystemExit('Pass --assemble-only for offline harness assembly, or --remote for explicit external execution.')
 root=pathlib.Path(__file__).resolve().parents[2]
 src=root/'PersonalTranslation/Sources/ManualAITranslation'
 tests=root/'PersonalTranslation/Tests/ManualAITranslationTests/MinisAssistantStreamCoalescerTests.swift'
@@ -19,6 +19,8 @@ enum TranslationFailure: Error, Equatable {
   if status == 401 { throw Self.unauthorized }; if status != 200 { throw Self.forbidden }
  }
 }
+// Not exercised by these stream tests; typed auth guidance has separate XCTest coverage.
+struct CodexAuthorizationFailure: Error { let guidance: String }
 enum AssistantRequest {
  static func make(provider: ImportedProvider, turns: [AssistantTurn], confirmed: Bool) throws -> URLRequest { fatalError("not used") }
 }
@@ -52,6 +54,9 @@ source+='''
 '''
 out=root/'Tests/MinisReuse/results';out.mkdir(parents=True,exist_ok=True)
 (out/'synthetic.swift').write_text(source)
+if '--assemble-only' in sys.argv:
+ print('ASSEMBLED ONLY (not compiled/executed): sha256=' + hashlib.sha256(source.encode()).hexdigest())
+ raise SystemExit(0)
 payload={'source':source,'options':{'userArguments':'-swift-version 5 -parse-as-library','filters':{'execute':True},'compilerOptions':{'executorRequest':True},'executeParameters':{'args':[],'stdin':''}}}
 request=urllib.request.Request('https://godbolt.org/api/compiler/swift59/compile',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json','Accept':'application/json'})
 try:

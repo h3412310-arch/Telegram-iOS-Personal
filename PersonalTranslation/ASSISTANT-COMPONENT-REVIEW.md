@@ -84,3 +84,11 @@
 ## 历史组件 Actions 建议（已被上面统一交付规则约束；本轮不注册/启动）
 
 在现有受审master workflow之外另设 `workflow_dispatch` 组件workflow，`permissions: contents: read`，macOS runner，30分钟上限，`checkout persist-credentials:false, submodules:false`；以已审feature完整40位SHA作为唯一checkout ref，验证checkout SHA后执行 `bash ci/assistant-component-preflight.sh`。不引入/读取/覆盖已有Secrets，不建Bazel、不archive、不上传IPA/源码日志包、不付费模型请求。只在组件通过后，由父agent审阅native集成类型检查，再决定整包。原GitHub jobs1/Swift1/JVM2GiB、Codemagic profile、Metal真AIR/只读mount、ZipInfo/MachO、固定祖先与61条既有审计路径均保留；哈希仅更新本轮确实审阅修改并追加新文件。
+
+## 2026-12-03 三补丁整合后的范围更正
+
+上文“本轮没有复制 Minis 源码”仅描述当时版本。本次在生命周期 `62224bef` 之后合入 `bb2a001c`（鉴权/删除 inline UI）和 `3f3c0bc7`（固定 OpenMinis GPLv3 源码的窄 coalescer 改编）。真实生产 `AssistantChatService.consume` 的 parser.feed → coalescer.offer → update 与 parser.finish/取消检查 → coalescer.finish → final update 已接线，同时保留 typed auth safeFailure、single-flight、原生弹层所有者及导航/后台取消，不是死代码或整页替换。
+
+固定来源、修改通知、原文和完整 GPLv3 已保留，详见 `MINIS-SOURCE-REUSE.md`；全依赖/分发/安装义务未法律放行。旧外部 Swift 七项合成结果的 service hash 属于改编独立提交，不能冒称整合后执行。合并后仅执行本机 Python 静态/变异回归及离线组装合成壳，无 Apple SDK；macOS 包 XCTest、Simulator 编译、TG 类型检查、设备弹层/导航/SSE 仍待统一验收。组件 preflight 增加鉴权、两侧语义、删除 policy/界面及 Transfer 回归，未触发执行。
+
+置顶工具、模型只读工具循环、自动免费主题并未在本次整合新增或宣称完成；仍待独立补丁全部收齐后按用户要求一次完整交付。未推送、未启动 CI/整包、未生成部分 IPA。
