@@ -285,6 +285,7 @@ enum ProviderImportFileReader {
                     status = "已收到 \(models.count) 个可展示模型；不等于聊天推理请求已通过。"
                 }
             } catch is CancellationError { status = "已取消；不会自动重试。若刷新已在服务器发生，请重新导入最新凭据。" }
+            catch let failure as CodexAuthorizationFailure { status = failure.guidance }
             catch TranslationFailure.unauthorized { status = "未认证（HTTP 401）。请重新导入最新授权并核对授权类型；不能仅据此判断令牌无效。不会自动刷新、重放或切换服务。" }
             catch TranslationFailure.credentialExpired { status = "本机凭据已过期或即将到期，未发送请求。可重新导入最新凭据，或明确确认手动刷新一次。" }
             catch TranslationFailure.forbidden { status = "权限或资格被拒绝（HTTP 403）；导入不代表服务资格。" }

@@ -46,8 +46,9 @@ actor AssistantChatService {
     nonisolated static func safeFailure(_ error: Error) -> String {
         switch error {
         case is CancellationError: return "已停止；部分内容未加入后续上下文。"
-        case TranslationFailure.unauthorized: return "HTTP 401：授权请求被拒绝；未刷新、重放或切换供应商。"
-        case TranslationFailure.credentialExpired: return "本机记录的访问令牌已过期；请在授权管理中手动处理。"
+        case let failure as CodexAuthorizationFailure: return failure.guidance
+        case TranslationFailure.unauthorized: return "HTTP 401：授权请求被拒绝；未自动刷新、重放或切换供应商。请到“AI助手 → 授权”核对原供应商；Codex 可明确确认手动刷新一次，或重新登录后导入最新授权。仅凭此状态无法确定原因。"
+        case TranslationFailure.credentialExpired: return "本机记录的访问授权已过期或即将到期，未发送请求。请到“AI助手 → 授权”选中原供应商，明确确认手动刷新一次，或重新导入最新授权。"
         case TranslationFailure.forbidden: return "HTTP 403：权限或资格不足。"
         case TranslationFailure.rateLimited: return "HTTP 429：频率或额度受限；未自动重试。"
         case TranslationFailure.missingKey: return "缺少本机凭据。"

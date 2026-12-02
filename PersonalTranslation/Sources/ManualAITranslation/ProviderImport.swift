@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import Combine
 import Security
 import ChatGPTTranslation
@@ -38,8 +39,39 @@ struct ImportedSecret: Codable {
     var account: String?
     // Local expiry metadata is only a conservative no-send safeguard, never identity/eligibility proof.
     var expiresAt: Date? = nil
+    var credentialSource: SIWCAuthCredentialSource? = nil
+    // Unverified exp is used ONLY to refuse a stale access token, never to infer
+    // identity, plan, account routing, refresh authority or remote eligibility.
+    // Official Codex proactively checks access-token exp; auth.json and refresh
+    // responses need not contain expires_in. Also repairs already-saved imports.
+    static func accessExpiry(_ access: String) -> Date? {
+        guard access.utf8.count <= 32768 else { return nil }
+        let parts = access.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, !parts[0].isEmpty, !parts[2].isEmpty, parts[1].utf8.count <= 16384,
+              parts[1].utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }) else { return nil }
+        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        payload += String(repeating: "=", count: (4 - payload.utf8.count % 4) % 4)
+        guard let bytes = Data(base64Encoded: payload), bytes.count <= 12288,
+              let object = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              let number = object["exp"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let seconds = number.doubleValue
+        guard seconds.isFinite, seconds > 0, seconds <= 253402300799 else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+    var effectiveExpiry: Date? {
+        switch (expiresAt, Self.accessExpiry(access)) {
+        case let (a?, b?): return min(a, b)
+        case let (a?, nil): return a
+        case let (nil, b?): return b
+        default: return nil
+        }
+    }
+    func expiryState(now: Date = Date()) -> SIWCAuthExpiry {
+        guard let expiry = effectiveExpiry else { return .unknown }
+        return expiry <= now.addingTimeInterval(30) ? .expired : .usable
+    }
     func validateAccess(now: Date = Date()) throws {
-        if let expiresAt, expiresAt <= now.addingTimeInterval(30) { throw TranslationFailure.credentialExpired }
+        if expiryState(now: now) == .expired { throw TranslationFailure.credentialExpired }
     }
 }
 struct PendingProvider {
@@ -100,7 +132,7 @@ enum ProviderImport {
             guard provenance["issuer"] as? String == "https://auth.openai.com",
                   provenance["client_id"] as? String == CodexImportedClient.clientID else { throw ImportFailure.unsupported }
         }
-        return ImportPreview(providers: [pending(name: "Codex 官方授权（导入）", endpoint: codexBase, wire: .codex, models: [], secret: ImportedSecret(access: access, refresh: refresh, account: account))])
+        return ImportPreview(providers: [pending(name: "Codex 官方授权（导入）", endpoint: codexBase, wire: .codex, models: [], secret: ImportedSecret(access: access, refresh: refresh, account: account, credentialSource: .authJSON))])
     }
     private struct ImportSkipError: Error { let reason: ImportSkip }
     private static func reject(_ reason: ImportSkip) throws -> Never { throw ImportSkipError(reason: reason) }
@@ -165,7 +197,7 @@ enum ProviderImport {
                 guard expiry != nil else { try reject(.invalidEndpoint) }
             }
             return pending(name: "供应商 \(ordinal) · Codex", endpoint: codexBase, wire: .codex, models: models,
-                           secret: ImportedSecret(access: access, refresh: refresh, account: account, expiresAt: expiry))
+                           secret: ImportedSecret(access: access, refresh: refresh, account: account, expiresAt: expiry, credentialSource: .kelivo))
         }
         // An unlabelled OAuth credential is not an API key and must not be guessed.
         if nonempty("oauthCredentials") { try reject(.unknownOAuth) }

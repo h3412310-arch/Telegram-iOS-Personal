@@ -10,6 +10,39 @@ import AccountContext
 import AlertUI
 import ContextUI
 import ChatGPTTranslation
+import UndoUI
+
+/// An inline strip inside the chat: it never presents a controller or intercepts
+/// touches outside its own bounds. The only modal UI is the native destructive sheet.
+private final class OwnDeletionProgressView: UIVisualEffectView {
+    private let label = UILabel()
+    private let stop: () -> Void
+    init(stop: @escaping () -> Void) {
+        self.stop = stop
+        super.init(effect: UIBlurEffect(style: .systemMaterial))
+        layer.cornerRadius = 12; clipsToBounds = true
+        label.font = .preferredFont(forTextStyle: .footnote)
+        label.textColor = .label; label.numberOfLines = 2
+        let button = UIButton(type: .system)
+        button.setTitle("取消", for: .normal)
+        button.addTarget(self, action: #selector(cancelPressed), for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [label, button])
+        stack.spacing = 12; stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    @objc private func cancelPressed() { stop() }
+    func update(_ text: String) { label.text = text }
+}
 
 /// Retained by the current chat, not a full-screen scanning page. No deletion before
 /// complete search -> count preview -> one explicit, mode-specific destructive sheet.
@@ -18,7 +51,7 @@ final class GroupOwnMessageDeletionFlow {
     private let context: AccountContext
     private let session: GroupOwnMessageDeletionSession
     private let subscription = MetaDisposable()
-    private var progress: UIAlertController?
+    private var progress: OwnDeletionProgressView?
     private var confirmation: ActionSheetController?
     private var backgroundObserver: NSObjectProtocol?
     private var waitingLogged = false
@@ -63,16 +96,21 @@ final class GroupOwnMessageDeletionFlow {
     }
     private func showProgress(_ text: String) {
         guard !terminal else { return }
-        if let progress { progress.message = text; return }
-        let alert = UIAlertController(title: "批量删除本人消息", message: text, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel, handler: { [weak self] _ in self?.cancel() }))
-        progress = alert
-        owner?.present(alert, animated: true)
+        guard let owner else { cancel(); return }
+        if let progress { progress.update(text); return }
+        let strip = OwnDeletionProgressView(stop: { [weak self] in self?.cancel() })
+        strip.update(text); strip.translatesAutoresizingMaskIntoConstraints = false
+        owner.view.addSubview(strip)
+        NSLayoutConstraint.activate([
+            strip.topAnchor.constraint(equalTo: owner.view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            strip.leadingAnchor.constraint(equalTo: owner.view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            strip.trailingAnchor.constraint(equalTo: owner.view.safeAreaLayoutGuide.trailingAnchor, constant: -12)
+        ])
+        progress = strip
     }
     private func dismissProgress(then: @escaping () -> Void) {
-        guard let alert = progress else { then(); return }
-        progress = nil
-        alert.dismiss(animated: false, completion: then)
+        progress?.removeFromSuperview(); progress = nil
+        then()
     }
     private func render(_ state: GroupOwnMessageDeletionState) {
         guard !terminal else { return }
@@ -95,9 +133,10 @@ final class GroupOwnMessageDeletionFlow {
         case let .deleting(acknowledged, skipped, total):
             record(.groupBatch, processed: acknowledged)
             showProgress("服务器已确认 \(acknowledged) / \(total) 个 ID\n复核跳过 \(skipped) 条；取消可停止后续批次")
-        case let .finished(acknowledged, skipped, total):
+        case let .finished(acknowledged, skipped, _):
             record(.groupFinished, processed: acknowledged)
-            finish("候选 \(total) 条，服务器确认请求涉及 \(acknowledged) 个 ID，复核跳过 \(skipped) 条。服务器不提供实际新删除条数。")
+            // ACK counts stay in diagnostics: this is not an exact new-deletion count.
+            finish(skipped == 0 ? "删除请求已处理。" : "删除请求已处理，部分消息已跳过。")
         case let .cancelled(acknowledged, pending):
             record(.groupCancelled, processed: acknowledged, pending: pending)
             finish(acknowledged == 0 && pending == 0 ? "已取消，未发送删除请求。" : "已停止。已确认 \(acknowledged) 个 ID；最多 \(pending) 个在途 ID 结果未知，不能撤销。")
@@ -119,7 +158,8 @@ final class GroupOwnMessageDeletionFlow {
         record(.groupConfirmationPrompt)
         let sheet = ActionSheetController(presentationData: context.sharedContext.currentPresentationData.with { $0 })
         confirmation = sheet
-        var items: [ActionSheetItem] = [ActionSheetTextItem(title: "删除本聊天中我发的 \(count) 条普通消息？\n超级群包含所有话题，不含匿名或频道身份消息。删除不可撤销。")]
+        let scope = session.chatKind == .supergroup ? "超级群包含所有话题，不含匿名或频道身份消息。\n" : ""
+        var items: [ActionSheetItem] = [ActionSheetTextItem(title: "删除本聊天中我发的 \(count) 条普通消息？\n\(scope)删除不可撤销。")]
         if session.chatKind != .supergroup {
             items.append(ActionSheetButtonItem(title: "仅为我删除", color: .destructive, action: { [weak self, weak sheet] in
                 self?.choose(.onlyMe, sheet: sheet)
@@ -163,13 +203,17 @@ final class GroupOwnMessageDeletionFlow {
             guard let self, let owner = self.owner else { return }
             guard UIApplication.shared.applicationState == .active else { owner.ownMessageDeletionFlow = nil; return }
             let context = self.context
-            var actions = [TextAlertAction(type: .defaultAction, title: "好", action: {})]
-            if failed {
-                actions.append(TextAlertAction(type: .genericAction, title: "查看诊断", action: {
-                    Task { @MainActor in context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.diagnosticsController()) }
-                }))
-            }
-            owner.present(PresentationDataUtils.textAlertController(context: self.context, title: failed ? "未完成" : "本人消息批删", text: message, actions: actions), in: .window(.root))
+            // Native Telegram completion/info toast. No Undo button: submitted
+            // deletion cannot be undone. Failures offer diagnostics, never a retry.
+            owner.present(UndoOverlayController(
+                presentationData: context.sharedContext.currentPresentationData.with { $0 },
+                content: .info(title: failed ? "操作已停止" : nil, text: message, timeout: failed ? 8.0 : 4.0, customUndoText: failed ? "诊断" : nil),
+                elevatedLayout: false, action: { action in
+                    if failed, case .undo = action {
+                        Task { @MainActor in context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.diagnosticsController()) }
+                    }
+                    return false
+                }), in: .current)
             owner.ownMessageDeletionFlow = nil
         }
     }

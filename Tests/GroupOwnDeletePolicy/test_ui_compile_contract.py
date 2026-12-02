@@ -12,8 +12,12 @@ def verify(screen):
     imports = set(re.findall(r'^import (\w+)$', screen, re.M))
     assert {'TelegramCore', 'PresentationDataUtils', 'TelegramPresentationData'} <= imports
     assert 'final class GroupOwnMessageDeletionFlow' in screen
-    assert 'UIAlertController(' in screen and 'ActionSheetController(' in screen
-    assert 'PresentationDataUtils.textAlertController(context: self.context,' in screen
+    assert 'OwnDeletionProgressView(stop:' in screen and 'ActionSheetController(' in screen
+    assert 'UndoOverlayController(' in screen and 'import UndoUI' in screen
+    assert 'UIAlertController(' not in screen and 'textAlertController(' not in screen
+    assert 'owner.view.addSubview(strip)' in screen
+    assert 'progress?.removeFromSuperview(); progress = nil' in screen
+    assert '@objc private func cancelPressed() { stop() }' in screen
     assert 'private weak var owner: ChatControllerImpl?' in screen
     assert 'session.confirm(mode: mode)' in screen
     assert 'class GroupOwnMessageDeletionScreen:' not in screen
@@ -35,7 +39,7 @@ assert 'import Postbox' not in screen and '.postbox' not in screen
 build = (ROOT / 'submodules/TelegramUI/BUILD').read_text()
 for module in ('TelegramCore', 'PresentationDataUtils', 'TelegramPresentationData'):
     assert f'//submodules/{module}:{module}' in build
-print('PASS: native progress/sheet, defining-module imports, actual dismissal/alert API; missing-import mutations rejected')
+print('PASS: cancellable inline progress, native sheet/toast, defining-module imports and actual dismissal API; missing-import mutations rejected')
 
 
 

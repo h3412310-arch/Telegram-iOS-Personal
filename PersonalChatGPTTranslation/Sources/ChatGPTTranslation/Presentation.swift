@@ -23,7 +23,7 @@ public struct ChatGPTDiagnosticsView: View {
         self.diagnostics = diagnostics
         self.additionalReport = additionalReport
     }
-    private func snapshot() -> String { diagnostics.snapshot() + (additionalReport.isEmpty ? "" : "\n\n" + additionalReport) }
+    private func snapshot() -> String { diagnostics.snapshot() + "\n\n" + SIWCImportedAuthDiagnostics.shared.snapshot() + (additionalReport.isEmpty ? "" : "\n\n" + additionalReport) }
     @State private var text = ""
     @State private var exporting = false
     @State private var document = SafeDiagnosticDocument(text: "")
@@ -37,7 +37,7 @@ public struct ChatGPTDiagnosticsView: View {
                 Button("刷新") { text = snapshot() }
                 Button("复制") { text = snapshot(); UIPasteboard.general.string = text; notice = "已复制安全诊断（剪贴板可能被其他 App 读取）。" }
                 Button("导出到文件") { text = snapshot(); document = SafeDiagnosticDocument(text: text); exporting = true }
-                Button("清空", role: .destructive) { diagnostics.clear(); text = snapshot(); notice = "已清空本机内存诊断；已复制或导出的副本需自行删除。" }
+                Button("清空", role: .destructive) { diagnostics.clear(); SIWCImportedAuthDiagnostics.shared.clear(); text = snapshot(); notice = "已清空本机内存诊断；已复制或导出的副本需自行删除。" }
             }
             Button("清理已停用的实验登录凭据…", role: .destructive) { clearLegacy = true }.disabled(clearingLegacy)
             if !notice.isEmpty { Text(notice) }

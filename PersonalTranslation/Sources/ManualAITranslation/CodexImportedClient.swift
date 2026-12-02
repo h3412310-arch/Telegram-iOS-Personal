@@ -14,6 +14,7 @@ actor CodexImportedClient {
         let category: SIWCAPITranslationFailure
         switch error {
         case is CancellationError: category = .cancelled
+        case is CodexAuthorizationFailure: category = .unauthorized
         case TranslationFailure.unauthorized: category = .unauthorized
         case TranslationFailure.credentialExpired: category = .expiredCredential
         case TranslationFailure.forbidden: category = .forbidden
@@ -37,17 +38,38 @@ actor CodexImportedClient {
             authKind: endpoint == .oauthRefresh ? .oauthRefreshGrant : (wire == .codex ? .oauthBearer : .apiKeyBearer), endpointClass: endpoint,
             authorizationPresent: request.value(forHTTPHeaderField: "Authorization") != nil,
             accountPresent: request.value(forHTTPHeaderField: "ChatGPT-Account-Id") != nil)
+        let evidence: ImportedSecret?
+        if provider.wire == .codex { evidence = try ImportedVault.read(provider) } else { evidence = nil }
+        if let evidence {
+            SIWCImportedAuthDiagnostics.shared.record(.request, endpoint: endpoint,
+                source: evidence.credentialSource ?? .legacy, expiry: evidence.expiryState(), refreshPresent: evidence.refresh != nil,
+                authorizationPresent: request.value(forHTTPHeaderField: "Authorization") != nil,
+                accountPresent: request.value(forHTTPHeaderField: "ChatGPT-Account-Id") != nil)
+        }
         let (data, status) = try await transport.send(request, maximumBytes: maximum)
         ChatGPTServices.authorization.diagnostics.record(.apiTranslationHTTP, http: status)
         try Task.checkCancellation()
         guard data.count <= maximum else { throw TranslationFailure.responseTooLarge }
+        if let secret = evidence, status == 401 || (status == 400 && endpoint == .oauthRefresh) {
+            let code = SIWCAuthCode.classify(data)
+            SIWCImportedAuthDiagnostics.shared.record(.rejected, endpoint: endpoint,
+                source: secret.credentialSource ?? .legacy, expiry: secret.expiryState(), refreshPresent: secret.refresh != nil,
+                authorizationPresent: request.value(forHTTPHeaderField: "Authorization") != nil,
+                accountPresent: request.value(forHTTPHeaderField: "ChatGPT-Account-Id") != nil, code: code)
+            if code != .unknown { throw CodexAuthorizationFailure(code: code, endpoint: endpoint) }
+        }
         try TranslationFailure.checkHTTP(status)
         return data
     }
     private func request(_ p: ImportedProvider, suffix: String) throws -> URLRequest {
         guard p.wire == .codex, p.endpoint == ProviderImport.codexBase else { throw TranslationFailure.invalidConfiguration }
         let secret = try ImportedVault.read(p)
-        try secret.validateAccess()
+        do { try secret.validateAccess() }
+        catch {
+            SIWCImportedAuthDiagnostics.shared.record(.locallyBlocked, endpoint: suffix.hasPrefix("/models") ? .codexModels : .codexResponses,
+                source: secret.credentialSource ?? .legacy, expiry: secret.expiryState(), refreshPresent: secret.refresh != nil)
+            throw error
+        }
         guard ProviderImport.printable(secret.access), let account = secret.account,
               ProviderImport.printable(account, maximum: 256) else { throw TranslationFailure.missingKey }
         var r = URLRequest(url: URL(string: ProviderImport.codexBase+suffix)!)
@@ -109,6 +131,8 @@ actor CodexImportedClient {
             }
             secret.access = access
             try ImportedVault.save(secret, provider: p)
+            SIWCImportedAuthDiagnostics.shared.record(.refreshSaved, endpoint: .oauthRefresh,
+                source: secret.credentialSource ?? .legacy, expiry: secret.expiryState(), refreshPresent: secret.refresh != nil)
             ChatGPTServices.authorization.diagnostics.record(.importedRefreshSaved)
         } catch {
             recordFailure(error); throw error
