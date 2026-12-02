@@ -30,6 +30,7 @@ actor CodexImportedClient {
         ChatGPTServices.authorization.diagnostics.record(.importedOperationFailed, error: error, apiFailure: category)
     }
     private func checked(_ request: URLRequest, maximum: Int, provider: ImportedProvider, endpoint: SIWCImportedEndpoint) async throws -> Data {
+        try Task.checkCancellation()
         let wire = provider.wire
         ChatGPTServices.authorization.diagnostics.record(.importedRequest,
             importedProtocol: wire == .codex ? .codex : (wire == .responses ? .responses : .chatCompletions),

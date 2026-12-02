@@ -85,3 +85,7 @@
 与上文历史轮次不同，本轮对用户授权提供的两份真实ZIP进行本机内存结构/CRC/schema/计数检查，无秘密回显/外发/提交。新包实际version45/0x808/32位signed descriptor，旧有限ZIP reader确定拒绝，新增同型纯合成fixture并安全支持descriptor/有限extra/comment/额外成员/目录，仍保留2MiB/100倍/64成员、路径、CRC、EOS、头一致性及重叠防护，实际ZIP64仍拒绝。详情和准确分类计数见PersonalTranslation/IMPORT-PROTOCOL-REVIEW.md。
 
 诊断新增有限protocol/auth_kind/endpoint_class/skip_reason/archive_reason及头存在布尔值；HTTP401不等于令牌作废或无订阅，已知expiry只用作本地阻止过期访问，不自动刷新/重放/切换。真实在线可用性、Swift执行与设备界面均未验证。未推送、未启动workflow或收费/删除/交易测试。
+
+## 2026-12-02 本轮助手组件与再次更新的翻译要求
+
+用户最新“两个翻译都启用”覆盖上一节移除外部AI翻译动作的决定：TG官方翻译原API/权限不变；并列的AI翻译使用唯一助手provider/model、独立翻译prompt和逐次范围同意，不自动兜底或双发，不恢复旧SIWC页面。新增最小UIKit聊天源码、真正增量有界SSE/取消/完成验证、Telegram原生导航与主题配色、三个用户点选的本地只读投影工具及卡片外发同意。不是完整Telegram ChatController/ListView移植，也没有模型自动工具循环。详见 `PersonalTranslation/ASSISTANT-COMPONENT-REVIEW.md`（实际范围、固定开源契约、未执行的XCTest/Apple编译/设备测试）。网络主题工具未实现，后续以用户明确换肤任务为权限起点，免费安全校验后允许自动应用并可撤销，不再要求每次预览确认。

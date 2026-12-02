@@ -46,3 +46,7 @@ Build 6b0ebf207db6af2a276605f9 ended FAILED with no artifact. The only compiler 
 ## Production TelegramUI stale-header repair — 2026-12-02
 
 Failed production build 6b0f5d8a7db6af2a276653ef reached TelegramUI after SettingsUI. ChatController.swift:6517 called the removed groupOwnMessageBulkDeletionMenuItem from the avatar context menu. Remove that obsolete five-line injection, not restore a prohibited top-level entry. The actual message long-press entry beside original Delete and GroupOwnMessageDeletionFlow are unchanged. Added actual-signature, current-peer/author, original-delete, retention/disposal and stale-header mutation contracts. No feature deletion, no suppressed compile error, no new UI or refactor. The 55 exact path hashes are refreshed; fixed ancestor, M2/jobs=3/RAM*.65/120min, production component gates, Metal and ZipInfo safeguards remain. Linux source checks do not claim Apple UI typecheck or device acceptance. No real message deletion or provider credential test.
+
+## 2026-12-02 最新双翻译 / 助手组件覆盖说明
+
+“两个翻译都启用”为最新决定。官方Translate原API/权限/订阅继续保留，独立AI翻译动作重新接入轻量sheet，显式同意仅本条原文外发，不恢复旧SIWC或冗余配置，绝不官方失败自动兜底。新增助手独立聊天/增量SSE/停止、Telegram导航主题承载、三个用户触发的本地只读卡片工具；代码已接线但Apple SDK编译、XCTest执行、真机/真实模型成功尚未验证。不是开放模型function-calling agent，也没有完整ChatController/ListView移植。网络外观工具仍未实现。准确组件边界、合成测试、分期和无Secrets单独预检见 `PersonalTranslation/ASSISTANT-COMPONENT-REVIEW.md`；上文相反的历史产品决定不再生效。archive45/0x808安全修复、凭据分类、批删/猫咪/钱包和所有既有安全锁保留。

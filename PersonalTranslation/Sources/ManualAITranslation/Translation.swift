@@ -35,8 +35,7 @@ public struct TranslationSelection {
         guard !isSecretChat && !isProtected && !isEphemeral && !isSensitiveServiceMessage else { throw TranslationFailure.blocked }
         // Defense in depth for obvious copied/forwarded credential notices; never log the text.
         // This heuristic is not proof that other text is safe; callers must retain source flags.
-        let credentialNotice = #"(?i)(login code|verification code|one[ -]time password|two[ -]step verification|验证码|驗證碼|登录码|登入碼|两步验证|兩步驗證)"#
-        guard text.range(of: credentialNotice, options: .regularExpression) == nil else { throw TranslationFailure.blocked }
+        guard !AssistantRequest.containsSensitiveText(text) else { throw TranslationFailure.blocked }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TranslationFailure.emptyText }
         guard text.count <= 12_000 && text.utf8.count <= 48_000 else { throw TranslationFailure.textTooLong }
     }

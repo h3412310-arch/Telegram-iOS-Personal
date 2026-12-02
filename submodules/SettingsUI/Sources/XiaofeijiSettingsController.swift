@@ -63,6 +63,7 @@ private struct XiaofeijiSettingsEntry: ItemListNodeEntry {
 // Exact bundle + group gating excludes official builds and every extension.
 public func xiaofeijiSettingsController(context: AccountContext) -> ViewController {
     let refresh = ValuePromise<Int>(0, ignoreRepeated: false)
+    var openAssistant: (() -> Void)?
     let arguments = XiaofeijiSettingsArguments(action: { id in
         guard HorizonTransferPolicy.isSupported else { return }
         switch id {
@@ -71,13 +72,7 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
                 context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.diagnosticsController(additionalReport: horizonDiagnosticReport()))
             }
         case 31:
-            // Local assistant authorization management; no translation form or automatic request.
-            Task { @MainActor in
-                let controller = UIHostingController(rootView: NavigationView {
-                    AIAssistantSettingsView()
-                })
-                context.sharedContext.applicationBindings.presentNativeController(controller)
-            }
+            openAssistant?()
         default:
             break
         }
@@ -105,7 +100,7 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
             add(10, 1, .header("诊断"))
             add(12, 1, .action("诊断日志"))
             add(30, 3, .header("AI 助手"))
-            add(31, 3, .action("授权文件与模型管理"))
+            add(31, 3, .action("打开 AI 助手"))
             add(32, 3, .text("独立本机授权；不影响 Telegram 官方翻译，不自动读取聊天。"))
         }
         let state = ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text("小飞机"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back))
@@ -113,5 +108,8 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
         return (state, (list, arguments))
     }
     let controller = ItemListController(context: context, state: signal)
+    openAssistant = { [weak controller] in
+        controller?.push(AIAssistantNativeController(context: context))
+    }
     return controller
 }
