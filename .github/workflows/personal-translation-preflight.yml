@@ -14,7 +14,7 @@ jobs:
   safety-and-tests:
     # Standard arm64 label verified in actions/runner-images README.
     # Never change to -large/-xlarge; no paid runners are authorized.
-    runs-on: xcode-27
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

@@ -7,7 +7,7 @@ on:
 jobs:
   build:
     if: ${{ false }} # Intentionally disabled; use personal translation preflight instead.
-    runs-on: macos-13
+    runs-on: blacksmith-6vcpu-macos-15
 
     steps:
       - uses: actions/checkout@v2

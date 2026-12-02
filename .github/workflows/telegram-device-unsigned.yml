@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build:
     if: github.repository == 'h3412310-arch/Telegram-iOS-Personal' && github.event.repository.private == false
-    runs-on: xcode-27
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 360
     steps:
       - name: Validate immutable source and explicit build number
