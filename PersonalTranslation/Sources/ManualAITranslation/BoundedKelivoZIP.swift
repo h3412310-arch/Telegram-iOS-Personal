@@ -1,5 +1,7 @@
 import Foundation
+import CoreFoundation
 import zlib
+import CryptoKit
 import ChatGPTTranslation
 
 struct KelivoArchiveError: Error { let reason: SIWCArchiveFailure }
@@ -42,6 +44,7 @@ enum BoundedKelivoZIP {
                 at = next
             }
         }
+        var inventory: [String: (bytes: Int, sha256: String)] = [:]
         var p = central, result: [String: Data] = [:], names = Set<String>(), regions: [(Int, Int)] = [], total = 0
         for _ in 0..<count {
             guard p + 46 <= end, u32(p) == 0x02014b50, u16(p+34) == 0 else { try fail(.structure) }
@@ -111,6 +114,9 @@ enum BoundedKelivoZIP {
             }
             let actualCRC = output.withUnsafeBytes { crc32(0, $0.bindMemory(to: Bytef.self).baseAddress, uInt(size)) }
             guard Int(actualCRC) == crc else { try fail(.crc) }
+            if !directory && name != "manifest.json" {
+                inventory[name] = (size, SHA256.hash(data: Data(output)).map { String(format: "%02x", $0) }.joined())
+            }
             if ["settings.json", "manifest.json"].contains(name) {
                 guard !directory, result[name] == nil else { try fail(.member) }
                 result[name] = Data(output)
@@ -121,6 +127,39 @@ enum BoundedKelivoZIP {
         guard p == end, sorted.first?.0 == 0, sorted.last?.1 == central,
               zip(sorted, sorted.dropFirst()).allSatisfy({ $0.0.1 == $0.1.0 }) else { try fail(.structure) }
         guard result.count == 2 else { try fail(.member) }
+        try validateManifest(result["manifest.json"]!, inventory: inventory)
         return result
+    }
+
+    // Independent Swift contract implementation, not a port of Kelivo's restore engine.
+    // v2 compatibility is deliberately limited: an absent inventory is legacy-allowed;
+    // a present inventory must be complete and valid. v3+ always binds every file.
+    // Only settings/manifest are returned; SQLite, chats and attachments are never restored.
+    private static func validateManifest(_ data: Data, inventory: [String: (bytes: Int, sha256: String)]) throws {
+        func integer(_ value: Any?) -> Int? {
+            guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  String(cString: n.objCType) != "d", String(cString: n.objCType) != "f" else { return nil }
+            return Int(n.stringValue)
+        }
+        guard let manifest = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              manifest["format"] as? String == "kelivo-backup",
+              let version = integer(manifest["formatVersion"]), version >= 2,
+              let kind = manifest["payloadKind"] as? String,
+              kind == "settings-only" || kind == "sqlite" else { throw ImportFailure.schema }
+        let minimum = integer(manifest["minimumReadableFormatVersion"])
+        if manifest["minimumReadableFormatVersion"] != nil {
+            guard let minimum = minimum, (1...min(version, 3)).contains(minimum) else { throw ImportFailure.unsupported }
+        }
+        // Unknown formats must explicitly vouch for this v3 reader AND still satisfy
+        // the actual settings/inventory schema; never accept merely version >= 2.
+        if version > 3 && minimum == nil { throw ImportFailure.unsupported }
+        if version == 2 && manifest["entries"] == nil { return }
+        guard let entries = manifest["entries"] as? [String: Any],
+              Set(entries.keys) == Set(inventory.keys) else { throw ImportFailure.schema }
+        for (name, actual) in inventory {
+            guard let entry = entries[name] as? [String: Any],
+                  integer(entry["bytes"]) == actual.bytes,
+                  let digest = entry["sha256"] as? String, digest == actual.sha256 else { throw ImportFailure.schema }
+        }
     }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Linux source/fixture gates only; real Swift/XCTest/iOS compilation is mandatory in CI."""
-import pathlib,re,base64,zipfile,io,json,unittest
+import pathlib,re,base64,zipfile,io,json,unittest,hashlib
 R=pathlib.Path(__file__).resolve().parents[2]
 S=R/'PersonalTranslation/Sources/ManualAITranslation'
 class ProviderImportSourceTests(unittest.TestCase):
@@ -82,4 +82,26 @@ class ProviderImportSourceTests(unittest.TestCase):
   d=(R/'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Diagnostics.swift').read_text()
   for pin in ['SIWCImportedProtocol','SIWCImportedAuth','SIWCImportedEndpoint','SIWCImportSkipReason','archive_reason=','authorization_present=','authentication_required']:
    self.assertIn(pin,d)
+ def test_v3_synthetic_inventory_matches_every_actual_file(self):
+  f=(R/'PersonalTranslation/Tests/ManualAITranslationTests/SyntheticImportFixtures.swift').read_text()
+  for name in ['good','reuseContracts','descriptor45','extendedZIP']:
+   raw=base64.b64decode(re.search(r'static let '+name+r' = "([^"]+)"',f)[1])
+   with zipfile.ZipFile(io.BytesIO(raw)) as z:
+    self.assertIsNone(z.testzip())
+    manifest=json.loads(z.read('manifest.json'))
+    self.assertEqual(manifest['format'],'kelivo-backup')
+    self.assertEqual(manifest['formatVersion'],3)
+    self.assertEqual(manifest['minimumReadableFormatVersion'],3)
+    actual={i.filename:{'bytes':i.file_size,'sha256':hashlib.sha256(z.read(i)).hexdigest()} for i in z.infolist() if not i.is_dir() and i.filename!='manifest.json'}
+    self.assertEqual(manifest['entries'],actual)
+ def test_manifest_validation_and_credential_schema_are_explicit(self):
+  s=(S/'BoundedKelivoZIP.swift').read_text()
+  for pin in ['validateManifest(result["manifest.json"]!', 'version > 3 && minimum == nil', 'version == 2 && manifest["entries"] == nil', 'CFBooleanGetTypeID()', 'Set(entries.keys) == Set(inventory.keys)', 'integer(entry["bytes"]) == actual.bytes', 'digest == actual.sha256', 'kind == "settings-only" || kind == "sqlite"']:
+   self.assertIn(pin,s)
+  p=(S/'ProviderImport.swift').read_text()
+  self.assertIn('let value = raw["oauthProvider"], !(value is NSNull), !(value is String)',p)
+  self.assertIn('let value = root["auth_mode"], !(value is NSNull), !(value is String)',p)
+  swift=(R/'PersonalTranslation/Tests/ManualAITranslationTests/KelivoManifestContractTests.swift').read_text()
+  for pin in ['testV2LegacyMissingInventoryAndV3Integrity','testVersionsAreExplicitNotGreaterThanTwoWildcard','testCRCValidButManifestTamperingIsRejected','testOAuthMappingAndUnsupportedProtocolsHaveFixedReasons','preview.skipped[.unknownOAuth], 3','preview.skipped[.invalidEndpoint], 2','entryChanges: change']:
+   self.assertIn(pin,swift)
 if __name__=='__main__': unittest.main()

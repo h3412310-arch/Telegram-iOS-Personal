@@ -118,6 +118,7 @@ enum ProviderImport {
             return preview
         }
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ImportFailure.schema }
+        if let value = root["auth_mode"], !(value is NSNull), !(value is String) { throw ImportFailure.schema }
         let mode = root["auth_mode"] as? String
         if mode == "apikey" || (mode == nil && root["tokens"] == nil && root["OPENAI_API_KEY"] is String) {
             guard let key = root["OPENAI_API_KEY"] as? String, printable(key, maximum: 4096) else { throw ImportFailure.schema }
@@ -142,6 +143,7 @@ enum ProviderImport {
     private static func kelivo(_ raw: [String: Any], ordinal: Int) throws -> PendingProvider {
         if raw["enabled"] as? Bool == false { try reject(.disabled) }
         guard let type = raw["providerType"] as? String else { try reject(.invalidEndpoint) }
+        if let value = raw["oauthProvider"], !(value is NSNull), !(value is String) { try reject(.invalidEndpoint) }
         let oauth = raw["oauthProvider"] as? String ?? ""
         if !oauth.isEmpty && oauth != "chatgpt" { try reject(.unknownOAuth) }
         if type != "openai" { try reject(.nativeProtocol) }

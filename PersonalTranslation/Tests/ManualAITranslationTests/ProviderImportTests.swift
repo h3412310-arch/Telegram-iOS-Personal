@@ -152,6 +152,23 @@ final class ProviderImportTests: XCTestCase {
         XCTAssertTrue(logs.contains("safe_error=authentication_required"))
         for value in [old.access, "synthetic-private-error", "synthetic-new-access"] { XCTAssertFalse(logs.contains(value)) }
     }
+    func testExplicitRefreshRotatesPairTogetherWithoutIDTokenIdentity() async throws {
+        let p = provider(), mock = ImportedMock(); defer { try? ImportedVault.item(p).clear() }
+        try ImportedVault.save(secret, provider: p)
+        let client = CodexImportedClient(transport: mock)
+        mock.payload = try json(["access_token": "synthetic-rotated-access", "refresh_token": "synthetic-rotated-refresh", "id_token": "synthetic-not-identity", "token_type": "Bearer", "expires_in": 3600])
+        try await client.refresh(p, confirmed: true)
+        let rotated = try ImportedVault.read(p)
+        XCTAssertEqual(rotated.access, "synthetic-rotated-access")
+        XCTAssertEqual(rotated.refresh, "synthetic-rotated-refresh")
+        XCTAssertEqual(rotated.account, secret.account)
+        mock.payload = try json(["access_token": "synthetic-partial-access", "refresh_token": 42])
+        do { try await client.refresh(p, confirmed: true); XCTFail("Malformed rotation must not partially save") }
+        catch { XCTAssertEqual(error as? TranslationFailure, .invalidResponse) }
+        XCTAssertEqual(try ImportedVault.read(p).access, rotated.access)
+        XCTAssertEqual(try ImportedVault.read(p).refresh, rotated.refresh)
+        XCTAssertEqual(mock.requests.count, 2)
+    }
     func testMissingAccountIsNotSentAndHTTPClassesDoNotCollapse() async throws {
         let p = provider(), mock = ImportedMock(); defer { try? ImportedVault.item(p).clear() }
         var missing = secret; missing.account = nil
