@@ -26,7 +26,7 @@ jobs:
           head = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
           assert head == os.environ['GITHUB_SHA']
           assert os.environ['GITHUB_REF'] == 'refs/heads/integration/build20-three-patches'
-          # Source fix commit: 9131d5879a8c83db8dd0f6afd63f9f0993fcc994
+          # Source fix commit: a2bfb49c0aedf7ed824a93769ab32a6546a83b31
           # This source commit already contains the publication-only workflow.
           # Exclude exactly this path from BOTH source and dispatched trees to
           # compare the complete source tree without a workflow/SHA cycle.
@@ -36,7 +36,7 @@ jobs:
               subprocess.run(['git','read-tree',head],env=env,check=True)
               subprocess.run(['git','update-index','--force-remove','--',workflow],env=env,check=True)
               tree = subprocess.check_output(['git','write-tree'],env=env,text=True).strip()
-          assert tree == 'ecd8ad432bdec4c58a2827a3d26baf6fe0491017', tree
+          assert tree == 'a9c05c2c1a07ddd16ca16a22a51e4ae405e1239c', tree
           source = (root/'ci/codemagic-device-unsigned.sh').read_text()
           assert "base='19804a6dc2881c17fde01144703fa2a5c2a096b3'" in source
           # Reuse the unchanged bounded deepening/ancestor guard, not a new bypass.
