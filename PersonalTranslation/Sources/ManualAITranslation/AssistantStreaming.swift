@@ -14,6 +14,7 @@ struct AssistantSSEParser {
     private(set) var text = ""
     private let permitsTools: Bool
     private var toolAssembly = AssistantToolAssembly()
+    private var chatToolAssembly = AssistantChatToolAssembly()
     private(set) var toolRound: AssistantToolRound?
 
     init(wire: ImportedProtocol, permitsTools: Bool = false) {
@@ -68,14 +69,25 @@ struct AssistantSSEParser {
             guard let choices = object["choices"] as? [[String: Any]], choices.count <= 1 else { throw AssistantFailure.protocolViolation }
             if choices.isEmpty { return nil } // optional usage-only frame
             guard !completed, let choice = choices.first, choice["index"] as? Int == 0,
-                  let part = choice["delta"] as? [String: Any], part["tool_calls"] == nil, part["function_call"] == nil,
+                  let part = choice["delta"] as? [String: Any], part["function_call"] == nil,
+                  Set(part.keys).isSubset(of: ["role", "content", "tool_calls", "refusal"]),
+                  part["role"] == nil || part["role"] as? String == "assistant",
                   part["refusal"] == nil || part["refusal"] is NSNull else { throw AssistantFailure.protocolViolation }
+            if let calls = part["tool_calls"] {
+                guard permitsTools else { throw AssistantFailure.consent }
+                try chatToolAssembly.observe(calls)
+            }
             if let content = part["content"], !(content is NSNull) {
                 guard let value = content as? String else { throw AssistantFailure.protocolViolation }
                 delta = value
             }
             if let reason = choice["finish_reason"], !(reason is NSNull) {
-                guard reason as? String == "stop" else { throw AssistantFailure.incomplete }
+                guard let reason = reason as? String else { throw AssistantFailure.protocolViolation }
+                if permitsTools {
+                    toolRound = try chatToolAssembly.round(text: text + (delta ?? ""), reason: reason)
+                } else {
+                    guard reason == "stop" else { throw AssistantFailure.incomplete }
+                }
                 completed = true
             }
         } else {

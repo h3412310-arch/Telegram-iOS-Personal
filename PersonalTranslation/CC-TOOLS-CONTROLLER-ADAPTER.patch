@@ -1,0 +1,11 @@
+diff --git a/PersonalTranslation/Sources/ManualAITranslation/AssistantChatController.swift b/PersonalTranslation/Sources/ManualAITranslation/AssistantChatController.swift
+--- a/PersonalTranslation/Sources/ManualAITranslation/AssistantChatController.swift
++++ b/PersonalTranslation/Sources/ManualAITranslation/AssistantChatController.swift
+@@ -328,7 +328,4 @@
+         let grant: AssistantToolGrant?
+         do { grant = !card && !approvedSnapshots.isEmpty ? try AssistantToolGrant(snapshots: approvedSnapshots) : nil }
+         catch { notice.text = AssistantChatService.safeFailure(error); return }
+-        if grant != nil && p.wire == .chatCompletions {
+-            notice.text = "本版本 Chat Completions 仅支持文字；只读工具需 Responses/Codex。未发送。"; return
+-        }
+         let toolScope = grant.map { grant in "\n本次允许模型调用的固定快照（最多3轮/8调用，不再读取设备）：\n" + AssistantReadTool.allCases.filter { grant.snapshots[$0] != nil }.map { $0.rawValue + "\n" + cardText(grant.snapshots[$0]!) }.joined(separator: "\n") } ?? ""

@@ -23,7 +23,7 @@ def stream_policy(text):
         'task?.cancel()', '.bufferingOldest(272)', 'received <= 1048576', 'line.count <= 262144',
         'frameBytes <= 262144', 'text.utf8.count + delta.utf8.count <= 196608',
         'guard completed else', 'wire != .chatCompletions || terminal', 'guard final == text',
-        'part["tool_calls"] == nil', 'retainedSession = nil', 'http.mimeType?.lowercased() == "text/event-stream"'])
+        'guard permitsTools else { throw AssistantFailure.consent }', 'retainedSession = nil', 'http.mimeType?.lowercased() == "text/event-stream"'])
 
 class AssistantSourceTests(unittest.TestCase):
     def test_request_privacy_and_no_translation_prompt(self):

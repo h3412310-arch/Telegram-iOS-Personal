@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 // No executor capability is stored here. Values are immutable snapshots explicitly approved
 // by the user AFTER local projection, never a callback allowing a model to read the device.
@@ -161,5 +162,68 @@ struct AssistantToolAssembly {
             guard let item = items[call.itemID], item.done, item.id == call.id,
                   item.name == call.tool.rawValue, item.arguments == call.arguments else { throw AssistantFailure.incomplete }
         }
+    }
+}
+
+// Chat Completions has no final response object. Only a bounded, index-addressed
+// assembly followed by finish_reason=tool_calls AND [DONE] may authorize a batch.
+struct AssistantChatToolAssembly {
+    private struct Partial {
+        var id = ""
+        var name = ""
+        var arguments = ""
+        var sawFunctionType = false
+    }
+    private var items: [Int: Partial] = [:]
+    var isEmpty: Bool { items.isEmpty }
+    mutating func observe(_ raw: Any) throws {
+        guard let calls = raw as? [[String: Any]], !calls.isEmpty, calls.count <= 8 else { throw AssistantFailure.protocolViolation }
+        var seen = Set<Int>()
+        for call in calls {
+            guard Set(call.keys).isSubset(of: ["index", "id", "type", "function"]),
+                  let number = call["index"] as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID(), // JSON booleans are not indices
+                  number.doubleValue == Double(number.intValue),
+                  (0..<8).contains(number.intValue), seen.insert(number.intValue).inserted else { throw AssistantFailure.protocolViolation }
+            let index = number.intValue
+            var item = items[index] ?? Partial()
+            if let type = call["type"] {
+                guard type as? String == "function" else { throw AssistantFailure.protocolViolation }
+                item.sawFunctionType = true
+            }
+            if let id = call["id"] {
+                guard let value = id as? String, item.id.utf8.count + value.utf8.count <= 128 else { throw AssistantFailure.tooLarge }
+                item.id += value
+            }
+            if let function = call["function"] {
+                guard let fields = function as? [String: Any], !fields.isEmpty,
+                      Set(fields.keys).isSubset(of: ["name", "arguments"]) else { throw AssistantFailure.protocolViolation }
+                if let name = fields["name"] {
+                    guard let value = name as? String, item.name.utf8.count + value.utf8.count <= 128 else { throw AssistantFailure.tooLarge }
+                    item.name += value
+                }
+                if let args = fields["arguments"] {
+                    guard let value = args as? String, item.arguments.utf8.count + value.utf8.count <= 1024 else { throw AssistantFailure.tooLarge }
+                    item.arguments += value
+                }
+            }
+            items[index] = item
+        }
+    }
+    func round(text: String, reason: String) throws -> AssistantToolRound {
+        guard reason == (items.isEmpty ? "stop" : "tool_calls"),
+              Set(items.keys) == Set(0..<items.count) else { throw AssistantFailure.incomplete }
+        var ids = Set<String>(), calls: [AssistantToolCall] = [], wireCalls: [[String: Any]] = []
+        for index in 0..<items.count {
+            guard let item = items[index], item.sawFunctionType else { throw AssistantFailure.incomplete }
+            let call = try AssistantToolCall.parse(["type": "function_call", "status": "completed",
+                "id": item.id, "call_id": item.id, "name": item.name, "arguments": item.arguments])
+            guard ids.insert(call.id).inserted else { throw AssistantFailure.protocolViolation }
+            calls.append(call)
+            wireCalls.append(["id": call.id, "type": "function", "function": ["name": call.tool.rawValue, "arguments": call.arguments]])
+        }
+        var message: [String: Any] = ["role": "assistant", "content": text.isEmpty ? NSNull() : text as Any]
+        if !calls.isEmpty { message["tool_calls"] = wireCalls }
+        return AssistantToolRound(text: text, calls: calls, output: [message])
     }
 }

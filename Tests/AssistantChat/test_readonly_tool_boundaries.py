@@ -38,23 +38,17 @@ class ReadOnlyBoundaryTests(unittest.TestCase):
         self.assertIn('"type": "function_call_output", "call_id": call.id', self.tools)
         self.assertIn('continuation += round.output + results', self.service)
         self.assertNotIn('.translate(', self.service)
-        self.assertIn('guard provider.wire != .chatCompletions', self.service)
-        self.assertIn('guard wire != .chatCompletions', self.service)
-        # Keep the old tools=[] privacy guard for ALL ordinary requests. Only
-        # an explicit grant may select the separate Responses adapter; CC must
-        # reject that grant before make() can read credentials or send anything.
+        self.assertIn('wire == .chatCompletions', self.service)
+        self.assertIn('["role": "tool", "tool_call_id": id, "content": output]', self.service)
+        self.assertIn('return ["type": "function", "function": function]', self.service)
+        self.assertNotIn('guard provider.wire != .chatCompletions', self.service)
         core = (SRC / 'AssistantChatCore.swift').read_text()
         self.assertIn('"tools": []', core)
         reply = self.service.split('func reply(', 1)[1].split('// Exact production consumer', 1)[0]
-        granted = reply.split('if let grant {', 1)[1].split('        let request = try AssistantRequest.make', 2)
-        self.assertIn('guard provider.wire != .chatCompletions', granted[0])
         self.assertIn('toolLoop(request: request', reply)
         self.assertIn('return try await consume(request: request', reply)
         self.assertNotIn('body["tools"] =', reply)
-        self.assertIn('body["tools"] = grant.schemas', self.service)
         self.assertIn('snapshots[$0] != nil', self.tools)
-        cc = self.stream.split('if wire == .chatCompletions', 1)[1].split('} else {', 1)[0]
-        self.assertIn('part["tool_calls"] == nil', cc)
     def test_user_sees_exact_fields_before_opt_in(self):
         self.assertIn('self.approvedSnapshots[tool] = fields', self.ui)
         self.assertIn('cardText(grant.snapshots[$0]!)', self.ui)
