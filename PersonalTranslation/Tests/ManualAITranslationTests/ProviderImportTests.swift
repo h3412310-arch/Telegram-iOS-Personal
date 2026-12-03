@@ -10,6 +10,28 @@ private final class ImportedMock: TranslationTransport {
         requests.append(request); return (payload, status)
     }
 }
+// Synthetic transport: immediate by default; an onSend hook holds one response
+// until resume(), so stale-session and single-flight checks are deterministic.
+private final class RaceMock: TranslationTransport {
+    var payload = Data()
+    var onSend: (() -> Void)?
+    private let lock = NSLock()
+    private var pending: CheckedContinuation<Void, Never>?
+    func send(_ request: URLRequest, maximumBytes: Int) async throws -> (Data, Int) {
+        let response = payload
+        if let onSend = onSend {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                lock.lock(); pending = continuation; lock.unlock()
+                onSend()
+            }
+        }
+        return (response, 200)
+    }
+    func resume() {
+        lock.lock(); let continuation = pending; pending = nil; lock.unlock()
+        continuation?.resume()
+    }
+}
 final class ProviderImportTests: XCTestCase {
     #if os(iOS)
     func testNativeCopyReaderSyntheticJSONAndZIPWithoutSecurityScope() throws {
@@ -290,13 +312,12 @@ final class ProviderImportTests: XCTestCase {
         try await newClient.refresh(p, confirmed: true)
         XCTAssertEqual(try ImportedVault.read(p).access, "synthetic-new-session-access")
         XCTAssertEqual(try ImportedVault.read(p).refresh, "synthetic-new-session-token")
-        let duplicate = Task { try await CodexImportedClient(transport: second).refresh(p, confirmed: true) }
         second.payload = try json(["access_token": "synthetic-must-not-replace", "token_type": "Bearer"])
         let overlap = expectation(description: "second refresh suspended")
         second.onSend = { overlap.fulfill() }
         let held = Task { try await newClient.refresh(p, confirmed: true) }
         await fulfillment(of: [overlap], timeout: 2)
-        do { try await duplicate.value; XCTFail("same incarnation cannot refresh twice") }
+        do { try await CodexImportedClient(transport: second).refresh(p, confirmed: true); XCTFail("same incarnation cannot refresh twice") }
         catch { XCTAssertEqual(error as? ImportedCredentialFailure, .refreshInProgress) }
         second.resume()
         try await held.value

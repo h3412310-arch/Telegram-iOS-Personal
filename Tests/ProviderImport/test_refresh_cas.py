@@ -28,6 +28,11 @@ class SourceContract(unittest.TestCase):
         self.assertIn("Set(combined.map(\\.id)).count == combined.count", vault)
         self.assertNotIn("await", sessions[sessions.index("NSLock"):sessions.index("enum ImportedCredentialFailure")])
         tests = T.read_text()
+        self.assertIn("private final class RaceMock: TranslationTransport", tests)
+        self.assertIn("CheckedContinuation<Void, Never>", tests)
+        self.assertNotIn("let duplicate = Task", tests)
+        self.assertLess(tests.index("await fulfillment(of: [overlap]"),
+                        tests.index("try await CodexImportedClient(transport: second).refresh"))
         for name in ["testCrossClientRefreshRequiresSameSessionAndRevision",
                      "synthetic-old-refresh-access", "synthetic-new-session-access"]:
             self.assertIn(name, tests)
