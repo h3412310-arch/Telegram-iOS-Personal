@@ -2,9 +2,8 @@
 import UIKit
 import UniformTypeIdentifiers
 
-// Standalone entry point, intentionally not mounted in the main controller in this patch.
-// Host retains this adapter for picker lifetime, calls cancel() on dismissal/background,
-// and previews batch metadata/extraction status before separate external-send confirmation.
+// System Files picker mounted by AssistantChatController; selection alone never sends.
+// Host retains the adapter and cancels it on stop, background and destination changes.
 @MainActor
 final class AssistantAttachmentPickerAdapter: NSObject, UIDocumentPickerDelegate {
     private var task: Task<Void, Never>?
@@ -20,7 +19,9 @@ final class AssistantAttachmentPickerAdapter: NSObject, UIDocumentPickerDelegate
         return picker
     }
     func cancel() { task?.cancel(); task = nil }
-    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { cancel() }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        cancel(); completion(.failure(CancellationError()))
+    }
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         cancel()
         task = Task { [weak self] in

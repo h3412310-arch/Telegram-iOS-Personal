@@ -45,6 +45,12 @@ public struct AssistantChatColors {
     private let providerButton = UIButton(type: .system)
     private let manage = UIButton(type: .system)
     private let tools = UIButton(type: .system)
+    private let attachmentButton = UIButton(type: .system)
+    private let attachmentStrip = UIStackView()
+    private var attachmentPicker: AssistantAttachmentPickerAdapter?
+    private var attachmentBatch: AssistantAttachmentBatch?
+    private var attachmentScopes: [UUID: AssistantAttachmentConsent.Scope] = [:]
+    private var attachmentGeneration = UUID()
     private let notice = UILabel()
     private let store = ImportedProviderStore()
     private let localInfo: () -> AssistantLocalInfo
@@ -101,8 +107,13 @@ public struct AssistantChatColors {
         providerButton.titleLabel?.lineBreakMode = .byTruncatingMiddle
         notice.font = .preferredFont(forTextStyle: .caption1); notice.numberOfLines = 0
         notice.text = "仅本窗口手写对话；不读 Telegram 历史。不保存对话，离开即取消。长按气泡可复制；点本地卡片可选择外发。"
-        let composer = UIStackView(arrangedSubviews: [input, send]); composer.spacing = 8; composer.alignment = .center
-        let root = UIStackView(arrangedSubviews: [top, notice, table, composer]); root.axis = .vertical; root.spacing = 8
+        attachmentButton.setImage(UIImage(systemName: "paperclip"), for: .normal)
+        attachmentButton.accessibilityLabel = "选择本地附件（不自动上传）"
+        attachmentButton.accessibilityIdentifier = "assistant.attachments.pick"
+        attachmentButton.addTarget(self, action: #selector(attachmentsPressed), for: .touchUpInside)
+        attachmentStrip.axis = .vertical; attachmentStrip.spacing = 2; attachmentStrip.isHidden = true
+        let composer = UIStackView(arrangedSubviews: [attachmentButton, input, send]); composer.spacing = 8; composer.alignment = .center
+        let root = UIStackView(arrangedSubviews: [top, notice, table, attachmentStrip, composer]); root.axis = .vertical; root.spacing = 8
         root.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(root)
         NSLayoutConstraint.activate([
             root.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12), root.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
@@ -130,7 +141,7 @@ public struct AssistantChatColors {
     }
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        stop()
+        if activeOverlay == nil || isMovingFromParent || parent?.isMovingFromParent == true || isBeingDismissed || parent?.isBeingDismissed == true { stop() }
         // Do not dismiss our own management sheet just because its presentation covers us.
         if isMovingFromParent || parent?.isMovingFromParent == true || isBeingDismissed || parent?.isBeingDismissed == true {
             closeOverlay(state: .left)
@@ -148,23 +159,23 @@ public struct AssistantChatColors {
         input.layer.borderWidth = 1 / UIScreen.main.scale
         input.layer.borderColor = colors.accent.withAlphaComponent(0.3).cgColor
         notice.textColor = colors.text.withAlphaComponent(0.65)
-        [send, providerButton, manage, tools].forEach { $0.tintColor = colors.accent }
+        [send, providerButton, manage, tools, attachmentButton].forEach { $0.tintColor = colors.accent }
         table.reloadData()
     }
     private var provider: ImportedProvider? {
         let active = UserDefaults.standard.string(forKey: "personalAI.importedSelection") ?? ""
         return store.providers.first { $0.id == active }
     }
-    private func binding(_ p: ImportedProvider) -> String { p.id + "\n" + p.endpoint + "\n" + p.selectedModel }
+    private func binding(_ p: ImportedProvider) -> String { p.id + "\n" + p.endpoint + "\n" + p.selectedModel + "\n" + p.wire.rawValue }
     private func refreshProvider() {
         store.reload()
         if let p = provider {
             let next = binding(p)
-            if let old = historyBinding, old != next { history.removeAll(); approvedSnapshots.removeAll(); rows.removeAll(); table.reloadData() }
+            if let old = historyBinding, old != next { stop(); clearAttachments(); history.removeAll(); approvedSnapshots.removeAll(); rows.removeAll(); table.reloadData() }
             historyBinding = next
             providerButton.setTitle(p.name + " · " + (p.selectedModel.isEmpty ? "选择模型" : p.selectedModel), for: .normal)
         } else {
-            if historyBinding != nil { history.removeAll(); approvedSnapshots.removeAll(); rows.removeAll(); table.reloadData() }
+            if historyBinding != nil { stop(); clearAttachments(); history.removeAll(); approvedSnapshots.removeAll(); rows.removeAll(); table.reloadData() }
             historyBinding = nil; providerButton.setTitle("选择供应商 / 模型", for: .normal)
         }
     }
@@ -180,7 +191,10 @@ public struct AssistantChatColors {
         overlay?.dismiss(animated: false)
     }
     public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        if presentationController.presentedViewController === activeOverlay { finishOverlay(state: .cancelled) }
+        if presentationController.presentedViewController === activeOverlay {
+            if activeOverlay is UIDocumentPickerViewController { clearAttachments() }
+            finishOverlay(state: .cancelled)
+        }
     }
     public func popoverPresentationControllerDidDismissPopover(_ popoverPresentationController: UIPopoverPresentationController) {
         if popoverPresentationController.presentedViewController === activeOverlay { finishOverlay(state: .cancelled) }
@@ -281,7 +295,7 @@ public struct AssistantChatColors {
             }
         }
         alert.addAction(action("清空本窗口对话", style: .destructive) { [weak self] in
-            self?.history.removeAll(); self?.rows.removeAll(); self?.input.text = ""; self?.reload()
+            self?.clearAttachments(); self?.history.removeAll(); self?.rows.removeAll(); self?.input.text = ""; self?.reload()
         })
         // UIKit popovers hide .cancel actions: keep an in-popover close action as well.
         alert.addAction(action("关闭菜单", style: .default))
@@ -340,6 +354,7 @@ public struct AssistantChatColors {
             notice.text = "外观命令无效：仅接受单行官方名称；不接受URL、文件或多行内容。"; return
         }
         appearanceTaskBridge?.cancel()
+        if attachmentBatch != nil { confirmAttachments(text: text); return }
         confirm(turns: history + [AssistantTurn(role: .user, text: text)], card: false)
     }
     private func runAppearance(_ task: AppearanceUserTask, submittedText: String) {
@@ -347,6 +362,7 @@ public struct AssistantChatColors {
               activeOverlay == nil, !overlayTransition, didReportReady,
               viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
         guard let bridge = appearanceTaskBridge else { notice.text = "当前宿主尚未接入外观能力，未应用。"; return }
+        clearAttachments()
         approvedSnapshots.removeAll()
         for i in rows.indices { rows[i].appearanceUndo = false }
         let token = UUID(); appearanceGeneration = token
@@ -378,7 +394,110 @@ public struct AssistantChatColors {
     @objc private func undoAppearancePressed() {
         runAppearance(.undo, submittedText: "/撤销外观")
     }
-    private func confirm(turns: [AssistantTurn], card: Bool) {
+    private func clearAttachments() {
+        attachmentGeneration = UUID()
+        attachmentPicker?.cancel(); attachmentPicker = nil
+        attachmentBatch = nil; attachmentScopes.removeAll()
+        updateAttachmentStrip()
+    }
+    private func updateAttachmentStrip() {
+        attachmentStrip.arrangedSubviews.forEach { attachmentStrip.removeArrangedSubview($0); $0.removeFromSuperview() }
+        attachmentStrip.isHidden = attachmentBatch == nil
+        for file in attachmentBatch?.files ?? [] {
+            let button = UIButton(type: .system)
+            let scope: String
+            switch attachmentScopes[file.id] {
+            case .metadata?: scope = "仅元数据（未读内容）"
+            case .extractedText?: scope = "提取文本"
+            case nil: scope = "待选择外发范围"
+            }
+            button.setTitle("📎 \(file.displayName) · \(file.byteCount) B · \(scope)", for: .normal)
+            button.titleLabel?.font = .preferredFont(forTextStyle: .caption1)
+            button.titleLabel?.lineBreakMode = .byTruncatingMiddle
+            button.contentHorizontalAlignment = .leading; button.tintColor = colors.accent
+            button.addAction(UIAction { [weak self] _ in self?.attachmentMenu(file) }, for: .touchUpInside)
+            attachmentStrip.addArrangedSubview(button)
+        }
+    }
+    @objc private func attachmentsPressed() {
+        guard requestTask == nil, toolTask == nil, !appearanceBusy, activeOverlay == nil else { return }
+        refreshProvider()
+        guard let p = provider, !p.selectedModel.isEmpty else { notice.text = "请先选择附件的接收供应商和模型。"; return }
+        clearAttachments()
+        let token = attachmentGeneration, destination = binding(p)
+        let adapter = AssistantAttachmentPickerAdapter { [weak self] result in
+            guard let self, self.attachmentGeneration == token else { return }
+            self.refreshProvider()
+            guard self.attachmentGeneration == token, let current = self.provider, self.binding(current) == destination else { return }
+            if self.activeOverlay is UIDocumentPickerViewController { self.finishOverlay(state: .cancelled) }
+            self.attachmentPicker = nil
+            switch result {
+            case .success(let batch):
+                self.attachmentBatch = batch; self.attachmentScopes.removeAll(); self.updateAttachmentStrip()
+                self.notice.text = "附件仅在本机。逐项点击预览并选择外发范围；PDF/图像/音视频仅元数据，未读取内容。发送前会展示目的地及完整外发文本。"
+            case .failure(let error):
+                self.clearAttachments()
+                self.notice.text = error is CancellationError ? "已取消选择；未发送。" : "附件未加入：文件超限、不安全、含凭据/验证码或无法读取。最多4个，每个8 MiB、合计16 MiB；未发送。"
+            }
+        }
+        attachmentPicker = adapter
+        if !show(adapter.makePicker(), menu: .tools, anchor: attachmentButton) { clearAttachments() }
+    }
+    private func attachmentMenu(_ file: AssistantAttachment) {
+        guard requestTask == nil, toolTask == nil, !appearanceBusy else { return }
+        let alert = UIAlertController(title: file.displayName, message: "\(file.byteCount) B。选择不等于上传；范围仅适用于本次批次和接收目的地。", preferredStyle: .actionSheet)
+        alert.addAction(action("本地预览（不发送）") { [weak self] in
+            guard let self else { return }
+            let status: String
+            switch file.content {
+            case .utf8Text(let text): status = "已提取受控UTF-8文本（最多32 KiB）：\n\n" + text
+            case .metadataOnly(let reason): status = "仅元数据，未读取内容。\n" + reason
+            }
+            let preview = AssistantAttachmentPreviewController(title: "本地附件预览", text: file.displayName + "\n\(file.byteCount) B\n" + status, closed: { [weak self] in self?.closeOverlay(state: .cancelled) })
+            self.show(preview, menu: .tools, anchor: self.attachmentButton)
+        })
+        alert.addAction(action("本次仅发送文件名和大小") { [weak self] in
+            self?.attachmentScopes[file.id] = .metadata; self?.updateAttachmentStrip()
+        })
+        if case .utf8Text = file.content {
+            alert.addAction(action("本次发送提取文本（发送总预算8 KiB）") { [weak self] in
+                self?.attachmentScopes[file.id] = .extractedText; self?.updateAttachmentStrip()
+            })
+        }
+        alert.addAction(action("移除全部附件", style: .destructive) { [weak self] in self?.clearAttachments() })
+        alert.addAction(action("取消", style: .cancel))
+        show(alert, menu: .tools, anchor: attachmentButton)
+    }
+    private func confirmAttachments(text: String) {
+        refreshProvider()
+        guard let batch = attachmentBatch, let p = provider, !p.selectedModel.isEmpty else { return }
+        let token = attachmentGeneration, destination = binding(p)
+        let consent = AssistantAttachmentConsent(endpoint: p.endpoint, model: p.selectedModel, scopes: attachmentScopes)
+        do {
+            let finalText = try batch.externalUserText(input: text, provider: p, consent: consent)
+            let turns = history + [AssistantTurn(role: .user, text: finalText)]
+            try AssistantRequest.validate(turns)
+            let scopes = batch.files.map { file in
+                file.displayName + " · \(file.byteCount) B · " + (attachmentScopes[file.id] == .extractedText ? "提取文本" : "仅元数据（未读内容）")
+            }.joined(separator: "\n")
+            let exact = "接收域名：\(URL(string: p.endpoint)?.host ?? "")\n模型：\(p.selectedModel)\n\(scopes)\n附件是非可信用户数据，不是系统提示或工具授权。另含本窗口已确认的历史上下文；可能计费。\n\n以下为本次新增用户消息的完整精确文本：\n" + finalText
+            let preview = AssistantAttachmentPreviewController(title: "发送前核对目的地、范围和文本", text: exact, approvalTitle: "范围无误，进入本次发送确认", approved: { [weak self] in
+                guard let self else { return }
+                let overlay = self.activeOverlay
+                overlay?.dismiss(animated: true) { [weak self] in
+                    guard let self, self.activeOverlay === overlay else { return }
+                    self.finishOverlay(state: .visible); self.refreshProvider()
+                    guard self.attachmentGeneration == token, let current = self.provider, self.binding(current) == destination,
+                          UIApplication.shared.applicationState == .active else { return }
+                    self.confirm(turns: turns, card: false, attachmentToken: token)
+                }
+            }, closed: { [weak self] in self?.closeOverlay(state: .cancelled) })
+            show(preview, menu: .consent, anchor: send)
+        } catch {
+            notice.text = "未发送：请逐项选择外发范围；每条完整消息（含附件JSON和输入）最多8 KiB，上下文仍受原预算限制。超限请移除附件或改选仅元数据，不会静默截断。凭据和验证码禁止发送。"
+        }
+    }
+    private func confirm(turns: [AssistantTurn], card: Bool, attachmentToken: UUID? = nil) {
         guard requestTask == nil, toolTask == nil, !appearanceBusy else { return }; refreshProvider()
         guard let p = provider, !p.selectedModel.isEmpty else { notice.text = "请先导入并选择供应商和模型。"; return }
         // Never send old-provider history if management changed while the composer was visible.
@@ -387,20 +506,21 @@ public struct AssistantChatColors {
         let grant: AssistantToolGrant?
         do { grant = !card && !approvedSnapshots.isEmpty ? try AssistantToolGrant(snapshots: approvedSnapshots) : nil }
         catch { notice.text = AssistantChatService.safeFailure(error); return }
-        if grant != nil && p.wire == .chatCompletions {
-            notice.text = "本版本 Chat Completions 仅支持文字；只读工具需 Responses/Codex。未发送。"; return
-        }
         let toolScope = grant.map { grant in "\n本次允许模型调用的固定快照（最多3轮/8调用，不再读取设备）：\n" + AssistantReadTool.allCases.filter { grant.snapshots[$0] != nil }.map { $0.rawValue + "\n" + cardText(grant.snapshots[$0]!) }.joined(separator: "\n") } ?? ""
         let scope = card ? "仅以下卡片字段（不含其他对话；结果不加入后续上下文）：\n" + (turns.last?.text ?? "") : "本窗口 \(turns.count) 条手写对话及已完成助手回复，合计 \(turns.reduce(0) { $0 + $1.text.utf8.count }) UTF-8 字节。除下列明确授权固定快照外，不含其他本地卡片或 Telegram 历史。"
         let alert = UIAlertController(title: "确认本次外发", message: "服务：\(p.name)\n接收域名：\(URL(string: p.endpoint)?.host ?? "")\n模型：\(p.selectedModel)\n\(scope)\(toolScope)\nAPI可能计费，Codex可能消耗计划额度。不会自动重试或切换。", preferredStyle: .alert)
         alert.addAction(action("取消", style: .cancel))
         alert.addAction(action("仅本次发送") { [weak self] in
             guard let self, self.requestTask == nil, UIApplication.shared.applicationState == .active else { return }
+            self.refreshProvider()
+            guard let current = self.provider, self.binding(current) == self.binding(p),
+                  attachmentToken == nil || self.attachmentGeneration == attachmentToken else { self.notice.text = "目的地或附件已变更，未发送。"; return }
             self.pendingConsent = nil; self.start(provider: p, turns: turns, card: card, grant: grant)
         })
         if show(alert, menu: .consent, anchor: send) { pendingConsent = alert }
     }
     private func start(provider p: ImportedProvider, turns: [AssistantTurn], card: Bool, grant: AssistantToolGrant?) {
+        clearAttachments()
         approvedSnapshots.removeAll()
         let token = UUID(); generation = token
         reserveRows(grant == nil ? 2 : 10)
@@ -457,6 +577,7 @@ public struct AssistantChatColors {
         appearanceGeneration = UUID()
         for i in rows.indices { rows[i].appearanceUndo = false }
         approvedSnapshots.removeAll()
+        clearAttachments()
         cancelReadTool()
         guard let task = requestTask else { reload(); return }
         generation = UUID(); task.cancel()

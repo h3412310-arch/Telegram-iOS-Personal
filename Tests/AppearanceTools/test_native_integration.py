@@ -13,7 +13,7 @@ BRIDGE = read('PersonalTranslation/Sources/ManualAITranslation/AppearanceUserTas
 BACKEND = read('submodules/SettingsUI/Sources/Themes/TelegramAppearanceToolBackend.swift')
 
 def section(start, end):
-    return CHAT.split(start, 1)[1].split(end, 1)[0]
+    return CHAT.split(start, 1)[1].split('\n    ' + end, 1)[0]
 
 class IntegratedAppearanceContracts(unittest.TestCase):
     def test_native_owns_and_injects_actual_account_capability(self):
@@ -40,7 +40,7 @@ class IntegratedAppearanceContracts(unittest.TestCase):
         self.assertIn('undo.addTarget(self, action: #selector(undoAppearancePressed)', CHAT)
         self.assertIn('assistant.appearance.undo', CHAT)
     def test_no_extra_appearance_confirmation_or_external_model(self):
-        run = section('private func runAppearance', 'private func confirm')
+        run = CHAT.split('private func runAppearance(_', 1)[1].split('\n    }', 1)[0]
         self.assertNotIn('UIAlertController', run)
         self.assertNotIn('AssistantChatService', run)
         self.assertNotIn('history.append', run)
@@ -49,7 +49,7 @@ class IntegratedAppearanceContracts(unittest.TestCase):
         for text in ['AssistantToolGrant(snapshots: approvedSnapshots)', 'approvedSnapshots.removeAll()', 'requestRowID', 'self.activeOverlay === controller', 'parent?.navigationController?.topViewController === parent', 'self.generation == token', 'self?.updateToolState(id: id, state: state, token: token)']:
             self.assertIn(text, CHAT)
         self.assertIn('AssistantReadTool.allCases', CHAT)
-        run = section('private func runAppearance', 'private func confirm')
+        run = CHAT.split('private func runAppearance(_', 1)[1].split('\n    }', 1)[0]
         self.assertIn('approvedSnapshots.removeAll()', run)
     def test_stop_leave_background_revoke_and_remove_buttons(self):
         stop = section('public func stop()', 'private func finishRequest')
@@ -84,6 +84,8 @@ class IntegratedAppearanceContracts(unittest.TestCase):
         preflight = read('ci/assistant-component-preflight.sh')
         self.assertIn('python3 Tests/AppearanceTools/test_source_contracts.py', preflight)
         self.assertIn('python3 Tests/AppearanceTools/test_native_integration.py', preflight)
+        self.assertIn('python3 Tests/AssistantChat/test_cc_attachment_boundaries.py', preflight)
+        self.assertIn('python3 Tests/ProviderImport/test_provider_import.py', preflight)
         self.assertIn('swift test --package-path PersonalTranslation --parallel', preflight)
         self.assertIn('submodules/SettingsUI/Sources/Themes/TelegramAppearanceToolBackend.swift', preflight)
         tests = read('PersonalTranslation/Tests/ManualAITranslationTests/AppearanceToolCapabilityTests.swift')

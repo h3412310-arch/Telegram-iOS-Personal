@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]] || { echo 'STOP: Apple SDK/macOS required; Linux source tests are not Swift execution'; exit 2; }
 python3 Tests/AssistantChat/test_assistant_chat.py
 python3 Tests/AssistantChat/test_readonly_tool_boundaries.py
+python3 Tests/AssistantChat/test_cc_attachment_boundaries.py
 python3 Tests/AssistantChat/test_three_patch_integration.py
 # 18 standalone appearance contracts + 12 actual integrated native-entry contracts.
 python3 Tests/AppearanceTools/test_source_contracts.py

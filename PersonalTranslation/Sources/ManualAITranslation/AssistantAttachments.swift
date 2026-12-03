@@ -29,35 +29,47 @@ struct AssistantAttachmentBatch {
             guard url.isFileURL else { throw AssistantAttachmentFailure.invalidFile }
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
-            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-            guard values.isRegularFile == true, values.isSymbolicLink != true,
-                  let size = values.fileSize, size >= 0 else { throw AssistantAttachmentFailure.invalidFile }
-            guard size <= maximumFileBytes, total + size <= maximumBatchBytes else { throw AssistantAttachmentFailure.limit }
-            total += size
-            let name = url.lastPathComponent
-            guard !isSensitiveName(name), !AssistantRequest.containsSensitiveText(name) else { throw AssistantAttachmentFailure.sensitive }
-            let display = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(120).map(String.init).joined())
-            let ext = url.pathExtension.lowercased()
-            var content: AssistantAttachment.Content = .metadataOnly("未读取内容：此格式没有已接入的安全提取器。")
-            // Explicit allowlist; executables/scripts, archives, HTML, PDF and media stay metadata-only.
-            if ["txt", "md", "csv", "json", "log"].contains(ext), size <= maximumTextBytes {
-                let handle = try FileHandle(forReadingFrom: url)
-                defer { try? handle.close() }
-                // Bounded read even if the selected file grows after the metadata check.
-                let data = try handle.read(upToCount: maximumTextBytes + 1) ?? Data()
-                guard data.count <= maximumTextBytes else { throw AssistantAttachmentFailure.limit }
-                guard data.count == size else { throw AssistantAttachmentFailure.invalidFile } // selection changed during read
-                if let text = String(data: data, encoding: .utf8), !text.unicodeScalars.contains(where: {
-                    CharacterSet.controlCharacters.contains($0) && ![9, 10, 13].contains($0.value)
-                }) {
-                    guard !AssistantRequest.containsSensitiveText(text) else { throw AssistantAttachmentFailure.sensitive }
-                    content = .utf8Text(text)
-                } else { content = .metadataOnly("未读取为文本：不是有效的受控UTF-8文本。") }
-            } else if ["txt", "md", "csv", "json", "log"].contains(ext) {
-                content = .metadataOnly("未提取文本：超过32 KiB上限；没有自动截断后冒称已读全文。")
+            // Reject the original selection name too, before any coordinated content read.
+            guard !isSensitiveName(url.lastPathComponent), !AssistantRequest.containsSensitiveText(url.lastPathComponent) else { throw AssistantAttachmentFailure.sensitive }
+            let coordinator = NSFileCoordinator(filePresenter: nil)
+            var coordinationError: NSError?
+            var coordinated: Result<AssistantAttachment, Error>?
+            coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { readURL in
+                coordinated = Result {
+                    let values = try readURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+                    guard values.isRegularFile == true, values.isSymbolicLink != true,
+                          let size = values.fileSize, size >= 0 else { throw AssistantAttachmentFailure.invalidFile }
+                    guard size <= maximumFileBytes, total + size <= maximumBatchBytes else { throw AssistantAttachmentFailure.limit }
+                    total += size
+                    let name = url.lastPathComponent
+                    guard !isSensitiveName(name), !AssistantRequest.containsSensitiveText(name) else { throw AssistantAttachmentFailure.sensitive }
+                    let display = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(120).map(String.init).joined())
+                    let ext = url.pathExtension.lowercased()
+                    var content: AssistantAttachment.Content = .metadataOnly("未读取内容：此格式没有已接入的安全提取器。")
+                    // Explicit allowlist; executables/scripts, archives, HTML, PDF and media stay metadata-only.
+                    if ["txt", "md", "csv", "json", "log"].contains(ext), size <= maximumTextBytes {
+                        let handle = try FileHandle(forReadingFrom: readURL)
+                        defer { try? handle.close() }
+                        // Bounded read even if the selected file grows after the metadata check.
+                        let data = try handle.read(upToCount: maximumTextBytes + 1) ?? Data()
+                        guard data.count <= maximumTextBytes else { throw AssistantAttachmentFailure.limit }
+                        guard data.count == size else { throw AssistantAttachmentFailure.invalidFile } // selection changed during read
+                        if let text = String(data: data, encoding: .utf8), !text.unicodeScalars.contains(where: {
+                            CharacterSet.controlCharacters.contains($0) && ![9, 10, 13].contains($0.value)
+                        }) {
+                            guard !AssistantRequest.containsSensitiveText(text) else { throw AssistantAttachmentFailure.sensitive }
+                            content = .utf8Text(text)
+                        } else { content = .metadataOnly("未读取为文本：不是有效的受控UTF-8文本。") }
+                    } else if ["txt", "md", "csv", "json", "log"].contains(ext) {
+                        content = .metadataOnly("未提取文本：超过32 KiB上限；没有自动截断后冒称已读全文。")
+                    }
+                    try Task.checkCancellation()
+                    return AssistantAttachment(id: UUID(), displayName: display.isEmpty ? "attachment" : display, byteCount: size, content: content)
+                }
             }
-            try Task.checkCancellation()
-            result.append(AssistantAttachment(id: UUID(), displayName: display.isEmpty ? "attachment" : display, byteCount: size, content: content))
+            if let coordinationError { throw coordinationError }
+            guard let coordinated else { throw AssistantAttachmentFailure.invalidFile }
+            result.append(try coordinated.get())
         }
         return Self(files: result)
     }
@@ -79,6 +91,14 @@ struct AssistantAttachmentConsent {
     let scopes: [UUID: Scope]
 }
 extension AssistantAttachmentBatch {
+    // The same production path used by the composer and synthetic budget tests.
+    // The JSON wrapper and typed input share the existing 8 KiB user-turn ceiling.
+    func externalUserText(input: String, provider: ImportedProvider, consent: AssistantAttachmentConsent?) throws -> String {
+        let attachmentData = try externalText(provider: provider, consent: consent)
+        let text = input + (input.isEmpty ? "" : "\n\n") + attachmentData
+        try AssistantRequest.validate([AssistantTurn(role: .user, text: text)])
+        return text
+    }
     // Produces bounded UNTRUSTED text only, NOT an image/PDF/audio/video wire adapter.
     // Caller must still validate the resulting turn/context and obtain normal request consent.
     func externalText(provider: ImportedProvider, consent: AssistantAttachmentConsent?) throws -> String {
