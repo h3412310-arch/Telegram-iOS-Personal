@@ -275,7 +275,7 @@ enum ImportedVault {
         } else if status != errSecSuccess { throw ImportFailure.storage }
         // Renew only after the write succeeds. A failed save must leave the old
         // session and revision eligible for a later explicit retry.
-        if try? snapshot(provider) != nil { ImportedCredentialRegistry.renew(provider) }
+        if (try? snapshot(provider)) != nil { ImportedCredentialRegistry.renew(provider) }
     }
     static func commit(_ secret: ImportedSecret, provider: ImportedProvider, snapshot: Snapshot) throws {
         var q = try query(provider)

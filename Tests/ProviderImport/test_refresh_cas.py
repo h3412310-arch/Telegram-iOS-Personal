@@ -20,7 +20,11 @@ class SourceContract(unittest.TestCase):
         self.assertNotIn("ImportedVault.save(secret, provider: p)", client)
         self.assertIn("NEVER SecItemAdd here", vault)
         self.assertIn("if status == errSecItemNotFound { throw ImportedCredentialFailure.staleSession }", vault)
-        self.assertIn("if try? snapshot(provider) != nil { ImportedCredentialRegistry.renew(provider) }", vault)
+        self.assertIn("if (try? snapshot(provider)) != nil { ImportedCredentialRegistry.renew(provider) }", vault)
+        self.assertIn("static func snapshot(_ p: ImportedProvider) throws -> Snapshot", vault)
+        self.assertIn("static func save(_ secret: ImportedSecret, provider: ImportedProvider) throws {", vault)
+        # try? must wrap the throwing Snapshot call, not the Bool comparison.
+        self.assertNotRegex(vault, r"if\s+try\?\s+snapshot\(provider\)\s*!=\s*nil")
         self.assertIn("Set(combined.map(\\.id)).count == combined.count", vault)
         self.assertNotIn("await", sessions[sessions.index("NSLock"):sessions.index("enum ImportedCredentialFailure")])
         tests = T.read_text()
@@ -72,6 +76,16 @@ class MemoryCAS:
             if self.leases.get(pid, (None, None))[1] is lease: self.leases.pop(pid, None)
 
 class SyntheticRaces(unittest.TestCase):
+    def test_failed_save_preserves_session_revision_and_retry(self):
+        m = MemoryCAS(); m.activate("p", "codex"); m.save("p", "codex", ("old-access", "old-refresh"))
+        before = (m.registry["p"][1], m.items[("p", "codex")][1])
+        self.assertFalse(m.save("p", "codex", ("new-access", "new-refresh"), succeed=False))
+        self.assertEqual((m.registry["p"][1], m.items[("p", "codex")][1]), before)
+        self.assertEqual(m.items[("p", "codex")][0], ("old-access", "old-refresh"))
+        self.assertTrue(m.save("p", "codex", ("retried-access", "new-refresh")))
+        self.assertIsNot(m.registry["p"][1], before[0])
+        self.assertIsNot(m.items[("p", "codex")][1], before[1])
+
     def test_old_refresh_cannot_overwrite_or_resurrect(self):
         m = MemoryCAS(); m.activate("p", "codex"); m.save("p", "codex", ("old-access", "old-refresh"))
         old = m.begin("p", "codex")
