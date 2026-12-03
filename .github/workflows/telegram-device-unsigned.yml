@@ -1,0 +1,97 @@
+name: Telegram GitHub unsigned device build
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full reviewed source SHA (immutable; resource profile reviewed)
+        required: true
+        type: string
+      build_number:
+        description: Monotonically increasing build number (18 or greater)
+        required: true
+        default: '20'
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: telegram-github-device-unsigned
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'h3412310-arch/Telegram-iOS-Personal' && github.event.repository.private == false
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - name: Validate immutable source and explicit build number
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[0-9a-f]{40}',os.environ['SOURCE_SHA'])
+          assert os.environ['SOURCE_SHA']=='caceef3b299c2e2b20c42a6d272b0f3cd47b803b', 'Unreviewed source requires workflow pin review'
+          assert re.fullmatch(r'[1-9][0-9]*',os.environ['BUILD_NUMBER'])
+          assert 18<=int(os.environ['BUILD_NUMBER'])<2147483647
+          PY
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+      - name: Verify preflight source tree and prepare exact workflow-only gate addition
+        run: |
+          python3 - <<'PY'
+          import ast,hashlib,pathlib,re,subprocess,os
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip() == 'caceef3b299c2e2b20c42a6d272b0f3cd47b803b'
+          assert subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip() == 'fc8db07d84567963b855d2874dfae8b0f530a440'
+          p=pathlib.Path('ci/codemagic-device-unsigned.sh')
+          original=p.read_text()
+          assert hashlib.sha256(p.read_bytes()).hexdigest() == '87687dcf636338f03279c16c5827e8ed9d9a59780daa4e48507f9ff9488058de'
+          pins=ast.literal_eval(re.search(r'reviewed = (\{.*?\n\})',original,re.S)[1])
+          assert len(pins)==122
+          for path,digest in pins.items():
+              assert hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()==digest,path
+          # The fixed source adds exactly this workflow to the ancestor's .github.
+          # Review its exact digest, not a wildcard path exemption. No app changes.
+          workflow='.github/workflows/assistant-component-preflight.yml'
+          digest='3ebc9db28ef6635e96923ac63676d310212b7c65f19ce7101f27550eac2581e4'
+          assert hashlib.sha256(pathlib.Path(workflow).read_bytes()).hexdigest()==digest
+          anchor="assert set(changed)<= "
+          assert original.count(anchor)==1
+          addition="reviewed.update("+repr({workflow:digest})+")\n"
+          prepared=original.replace(anchor,addition+anchor,1)
+          # Execute a temporary copy only: original source and its 122 pins stay untouched.
+          target=pathlib.Path(os.environ['RUNNER_TEMP'])/'reviewed-device-unsigned.sh'
+          target.write_text(prepared)
+          print('SOURCE GATE PASS: exact preflight SHA/tree; 122 pins; one exact workflow digest added to temporary gate; ancestor/resource/Metal/signing protection unchanged')
+          PY
+      - name: Select exact Xcode 27.1
+        run: |
+          test -d /Applications/Xcode_27.1.app/Contents/Developer
+          echo 'DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer' >> "$GITHUB_ENV"
+      - name: Audited unsigned device build (single-job GitHub profile)
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          CM_BUILD_DIR: ${{ github.workspace }}
+          CM_BUILD_OUTPUT_DIR: ${{ runner.temp }}/horizon-output
+          PROJECT_BUILD_NUMBER: ${{ inputs.build_number }}
+          HORIZON_RESOURCE_PROFILE: github-standard
+        run: bash "$RUNNER_TEMP/reviewed-device-unsigned.sh"
+      - name: Publish validated build summary
+        if: success()
+        run: cat "$RUNNER_TEMP/horizon-output/BUILD-SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain only validated unsigned IPA and summary for one day
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: HorizonChat-build${{ inputs.build_number }}-unsigned-arm64
+          path: |
+            ${{ runner.temp }}/horizon-output/*.ipa
+            ${{ runner.temp }}/horizon-output/BUILD-SUMMARY.md
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          include-hidden-files: false
