@@ -26,17 +26,17 @@ jobs:
           head = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
           assert head == os.environ['GITHUB_SHA']
           assert os.environ['GITHUB_REF'] == 'refs/heads/integration/build20-three-patches'
-          # Original source commit: 0b0fef59632366091ebb81d635c276c965aca0f4
-          # Verified absent in the original source tree: this sole added workflow.
-          # The sole publication-only addition is this workflow; exclude exactly
-          # this path to compare the complete source tree without a SHA cycle.
+          # Source fix commit: 9131d5879a8c83db8dd0f6afd63f9f0993fcc994
+          # This source commit already contains the publication-only workflow.
+          # Exclude exactly this path from BOTH source and dispatched trees to
+          # compare the complete source tree without a workflow/SHA cycle.
           workflow = '.github/workflows/assistant-component-preflight.yml'
           with tempfile.TemporaryDirectory() as d:
               env = dict(os.environ, GIT_INDEX_FILE=d+'/index')
               subprocess.run(['git','read-tree',head],env=env,check=True)
               subprocess.run(['git','update-index','--force-remove','--',workflow],env=env,check=True)
               tree = subprocess.check_output(['git','write-tree'],env=env,text=True).strip()
-          assert tree == '7c67dce03c7629340ea908941a4232889414197c', tree
+          assert tree == 'ecd8ad432bdec4c58a2827a3d26baf6fe0491017', tree
           source = (root/'ci/codemagic-device-unsigned.sh').read_text()
           assert "base='19804a6dc2881c17fde01144703fa2a5c2a096b3'" in source
           # Reuse the unchanged bounded deepening/ancestor guard, not a new bypass.
