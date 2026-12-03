@@ -1,6 +1,6 @@
 import Foundation
 
-public enum AppearanceIntent { case theme, wallpaper, undo }
+public enum AppearanceIntent { case theme, wallpaper, undo, findThemes }
 /// Only the trusted composer/router supplies this value, never tool JSON or model text.
 /// Quoted text, forwarded text, web content and assistant responses MUST use .untrusted.
 public enum AppearanceIntentSource { case explicitUserAction(AppearanceIntent), untrusted }
@@ -98,7 +98,7 @@ public final class AppearanceToolCapability {
         }
         let allowed: Bool
         switch (intent, request) {
-        case (.theme, .findThemes), (.wallpaper, .findWallpapers), (.undo, .undo): allowed = true
+        case (.theme, .findThemes), (.findThemes, .findThemes), (.wallpaper, .findWallpapers), (.undo, .undo): allowed = true
         case let (.theme, .apply(id)): allowed = self.candidates[id] == .theme
         case let (.wallpaper, .apply(id)): allowed = self.candidates[id] == .wallpaper
         default: allowed = false

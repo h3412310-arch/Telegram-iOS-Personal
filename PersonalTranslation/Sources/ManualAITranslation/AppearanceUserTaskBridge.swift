@@ -52,7 +52,7 @@ public final class AppearanceUserTaskBridge {
             self.capability.beginTurn(source: .explicitUserAction(.wallpaper))
             self.findThenApply(.findWallpapers, findOnly: false, finish: finish)
         case let .theme(query, findOnly):
-            self.capability.beginTurn(source: .explicitUserAction(.theme))
+            self.capability.beginTurn(source: .explicitUserAction(findOnly ? .findThemes : .theme))
             self.findThenApply(.findThemes(query: query), findOnly: findOnly, finish: finish)
         }
     }

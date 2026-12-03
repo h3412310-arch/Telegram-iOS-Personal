@@ -132,6 +132,13 @@ final class AppearanceUserTaskBridgeTests: XCTestCase {
         bridge.submit(.theme(query: "", findOnly: true)) { XCTAssertEqual($0.state, .found) }
         XCTAssertEqual(backend.calls, 1); XCTAssertEqual(backend.theme, "original-theme")
         XCTAssertFalse(bridge.isRunning); XCTAssertFalse(bridge.capability.isEnabled)
+        // Even a dispatcher holding the capability cannot upgrade a find-only scope.
+        bridge.capability.beginTurn(source: .explicitUserAction(.findThemes))
+        bridge.capability.call(.findThemes(query: "")) { XCTAssertEqual($0.state, .found) }
+        bridge.capability.call(.apply(candidate: "official")) { XCTAssertEqual($0.state, .denied) }
+        bridge.capability.call(.undo) { XCTAssertEqual($0.state, .denied) }
+        XCTAssertEqual(backend.calls, 2); XCTAssertNil(backend.before)
+        bridge.capability.endTurn()
     }
     func testSynchronousAutoApplyAndReentrantUserUndo() {
         let backend = AppearanceFakeBackend()

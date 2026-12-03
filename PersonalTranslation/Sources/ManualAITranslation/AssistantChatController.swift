@@ -33,7 +33,12 @@ public struct AssistantChatColors {
         let card: [String: String]?
         var tool: AssistantReadTool? = nil
         var stableID: String = UUID().uuidString
+        var appearanceUndo = false
     }
+    // Account-bound native capability, never serialized to model messages or read-tool grants.
+    public var appearanceTaskBridge: AppearanceUserTaskBridge?
+    private var appearanceBusy: Bool { appearanceTaskBridge?.isRunning == true }
+    private var appearanceGeneration = UUID()
     private let table = UITableView(frame: .zero, style: .plain)
     private let input = UITextView()
     private let send = UIButton(type: .system)
@@ -90,7 +95,7 @@ public struct AssistantChatColors {
         send.setTitle("发送", for: .normal); send.addTarget(self, action: #selector(sendPressed), for: .touchUpInside)
         providerButton.addTarget(self, action: #selector(chooseProvider), for: .touchUpInside)
         manage.setTitle("授权", for: .normal); manage.addTarget(self, action: #selector(managePressed), for: .touchUpInside)
-        tools.setTitle("只读工具", for: .normal); tools.addTarget(self, action: #selector(toolsPressed), for: .touchUpInside)
+        tools.setTitle("工具", for: .normal); tools.addTarget(self, action: #selector(toolsPressed), for: .touchUpInside)
         let top = UIStackView(arrangedSubviews: [providerButton, manage, tools]); top.spacing = 10
         providerButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         providerButton.titleLabel?.lineBreakMode = .byTruncatingMiddle
@@ -229,7 +234,7 @@ public struct AssistantChatColors {
         }
     }
     @objc private func managePressed() {
-        guard requestTask == nil, toolTask == nil else { return }
+        guard requestTask == nil, toolTask == nil, !appearanceBusy else { return }
         // Single provider registry/Keychain management UI; not a second configuration form.
         let controller = UIHostingController(rootView: NavigationView {
             AIAssistantSettingsView().toolbar {
@@ -241,7 +246,7 @@ public struct AssistantChatColors {
         show(controller, menu: .management, anchor: manage)
     }
     @objc public func chooseProvider() {
-        guard requestTask == nil, toolTask == nil else { return }; refreshProvider()
+        guard requestTask == nil, toolTask == nil, !appearanceBusy else { return }; refreshProvider()
         let alert = UIAlertController(title: "供应商（切换会清空本窗口上下文）", message: nil, preferredStyle: .actionSheet)
         for p in store.providers {
             alert.addAction(action(p.name) { [weak self] in self?.chooseModel(p) })
@@ -261,10 +266,19 @@ public struct AssistantChatColors {
     }
     @objc private func toolsPressed() {
         if toolTask != nil { cancelReadTool(); return }
-        guard requestTask == nil else { return }
-        let alert = UIAlertController(title: "本机只读工具", message: "仅读取下面列出的本地安全摘要，不读取聊天、手机号、账号标识或凭据。卡片默认只留在本机，外发需另行明确同意。", preferredStyle: .actionSheet)
+        guard requestTask == nil, !appearanceBusy else { return }
+        let alert = UIAlertController(title: "本机工具", message: "账号工具仅读安全摘要。外观命令只用免费官方配色：换肤自动应用首个安全候选；找主题只查不改。结果留在本机。", preferredStyle: .actionSheet)
         for tool in AssistantReadTool.allCases {
             alert.addAction(action(tool.displayName) { [weak self] in self?.runReadTool(tool) })
+        }
+        if appearanceTaskBridge != nil {
+            for command in ["/换主题", "/找主题", "/换壁纸", "/撤销外观"] {
+                alert.addAction(action("输入 " + command) { [weak self] in
+                    self?.input.text = command
+                    self?.notice.text = "主题命令后可加空格和官方名称。发送即执行，无再次确认；/找主题 只查不改。不支持文件、URL或互联网猫咪皮肤。"
+                    self?.input.becomeFirstResponder()
+                })
+            }
         }
         alert.addAction(action("清空本窗口对话", style: .destructive) { [weak self] in
             self?.history.removeAll(); self?.rows.removeAll(); self?.input.text = ""; self?.reload()
@@ -274,7 +288,7 @@ public struct AssistantChatColors {
         alert.addAction(action("取消", style: .cancel)); show(alert, menu: .tools, anchor: tools)
     }
     private func runReadTool(_ tool: AssistantReadTool) {
-        guard toolTask == nil, requestTask == nil, viewIfLoaded?.window != nil else {
+        guard toolTask == nil, requestTask == nil, !appearanceBusy, viewIfLoaded?.window != nil else {
             ChatGPTServices.authorization.diagnostics.record(.assistantReadonlyToolError, assistantTool: tool.diagnosticKind, assistantState: .busy)
             return
         }
@@ -306,7 +320,7 @@ public struct AssistantChatColors {
     }
     private func finishReadTool(_ event: SIWCDiagnosticEvent) {
         if let tool = runningTool { ChatGPTServices.authorization.diagnostics.record(event, assistantTool: tool) }
-        runningTool = nil; toolTask = nil; tools.setTitle("只读工具", for: .normal)
+        runningTool = nil; toolTask = nil; tools.setTitle("工具", for: .normal)
     }
     private func cancelReadTool() {
         toolGeneration = UUID(); toolTask?.cancel(); finishReadTool(.assistantReadonlyToolCancel)
@@ -315,12 +329,57 @@ public struct AssistantChatColors {
         fields.keys.sorted().map { "\($0): \(fields[$0] ?? "")" }.joined(separator: "\n")
     }
     @objc private func sendPressed() {
-        if requestTask != nil { stop(); return }
+        if requestTask != nil || appearanceBusy { stop(); return }
+        guard toolTask == nil else { return }
         let text = input.text ?? ""
+        // ONLY this current direct user submission is parsed. Never history/model output.
+        if let task = AppearanceUserTask.parseSubmittedText(text) {
+            runAppearance(task, submittedText: text); return
+        }
+        if ["/换主题", "/找主题", "/换壁纸", "/撤销外观"].contains(where: { text.hasPrefix($0) }) {
+            notice.text = "外观命令无效：仅接受单行官方名称；不接受URL、文件或多行内容。"; return
+        }
+        appearanceTaskBridge?.cancel()
         confirm(turns: history + [AssistantTurn(role: .user, text: text)], card: false)
     }
+    private func runAppearance(_ task: AppearanceUserTask, submittedText: String) {
+        guard !appearanceBusy, requestTask == nil, toolTask == nil,
+              activeOverlay == nil, !overlayTransition, didReportReady,
+              viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return }
+        guard let bridge = appearanceTaskBridge else { notice.text = "当前宿主尚未接入外观能力，未应用。"; return }
+        approvedSnapshots.removeAll()
+        for i in rows.indices { rows[i].appearanceUndo = false }
+        let token = UUID(); appearanceGeneration = token
+        reserveRows(2)
+        rows.append(Row(text: submittedText, outgoing: true, card: nil))
+        rows.append(Row(text: "正在处理免费官方外观…", outgoing: false, card: nil))
+        let rowID = rows[rows.count - 1].stableID
+        input.text = ""; send.setTitle("停止", for: .normal)
+        providerButton.isEnabled = false; manage.isEnabled = false; tools.isEnabled = false
+        notice.text = "本次是直接用户外观命令，结果留在本机；未调用外部模型。"
+        reload()
+        bridge.submit(task) { [weak self] result in
+            guard let self, self.appearanceGeneration == token,
+                  let index = self.rows.firstIndex(where: { $0.stableID == rowID }) else { return }
+            // State comes only from the typed native result, never model prose.
+            self.rows[index].text = "本地外观结果 · " + result.message
+            if result.state == .found {
+                self.rows[index].text += "\n仅找到候选，尚未应用。"
+                self.rows[index].text += result.candidates.prefix(8).map { "\n• " + $0.title }.joined()
+            }
+            if result.state == .applied {
+                self.rows[index].appearanceUndo = true
+            } else if result.state == .undone {
+                for i in self.rows.indices { self.rows[i].appearanceUndo = false }
+            }
+            self.finishRequest()
+        }
+    }
+    @objc private func undoAppearancePressed() {
+        runAppearance(.undo, submittedText: "/撤销外观")
+    }
     private func confirm(turns: [AssistantTurn], card: Bool) {
-        guard requestTask == nil, toolTask == nil else { return }; refreshProvider()
+        guard requestTask == nil, toolTask == nil, !appearanceBusy else { return }; refreshProvider()
         guard let p = provider, !p.selectedModel.isEmpty else { notice.text = "请先导入并选择供应商和模型。"; return }
         // Never send old-provider history if management changed while the composer was visible.
         guard card || turns.dropLast().elementsEqual(history) else { notice.text = "模型已变更，请重新发送。"; return }
@@ -394,9 +453,12 @@ public struct AssistantChatColors {
         closeOverlay(state: .left)
     }
     public func stop() {
+        appearanceTaskBridge?.cancel()
+        appearanceGeneration = UUID()
+        for i in rows.indices { rows[i].appearanceUndo = false }
         approvedSnapshots.removeAll()
         cancelReadTool()
-        guard let task = requestTask else { return }
+        guard let task = requestTask else { reload(); return }
         generation = UUID(); task.cancel()
         if let index = rows.firstIndex(where: { $0.stableID == requestRowID }) { rows[index].text += "\n\n[已停止，未加入后续上下文]" }
         finishRequest()
@@ -430,11 +492,19 @@ public struct AssistantChatColors {
             label.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 10), label.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -10),
             label.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 12), label.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -12)
         ])
+        if row.appearanceUndo {
+            let undo = UIButton(type: .system)
+            undo.setTitle("撤销外观", for: .normal); undo.tintColor = colors.accent
+            undo.accessibilityIdentifier = "assistant.appearance.undo"
+            undo.addTarget(self, action: #selector(undoAppearancePressed), for: .touchUpInside)
+            undo.sizeToFit(); cell.accessoryView = undo
+        }
         cell.accessibilityIdentifier = "assistant.block." + row.stableID
         cell.accessibilityLabel = (row.card != nil ? "本地未发送卡片：" : (row.outgoing ? "我：" : "助手：")) + row.text
         return cell
     }
     public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard toolTask == nil, !appearanceBusy else { return }
         guard requestTask == nil, let fields = rows[indexPath.row].card else { return }
         guard let tool = rows[indexPath.row].tool else { return }
         let alert = UIAlertController(title: "只读工具外发范围", message: tool.rawValue + "\n" + cardText(fields) + "\n仅以上实际字段。授权仅用于下一次发送；模型可取此固定快照，不能重新读取设备，不含聊天、身份或原始日志。", preferredStyle: .alert)

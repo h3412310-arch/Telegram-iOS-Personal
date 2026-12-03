@@ -1,5 +1,7 @@
 # 受控外观工具：父级接线契约
 
+> **整合状态更新**：下文保留独立模块交付时的基线说明；现已在主 integration 基线 `35e3b01e3967164037377d0c9be439568ffd2fee` 上 cherry-pick 一次，并逐 hunk 将两份 patch 合入真实宿主和聊天控制器（保留既有 readonly grant/owner/generation/Minis）。不要重复 apply。完整当前状态以 `FROZEN-INTEGRATION.md` 为准。当前本地命令流已接线；模型驱动 typed registry/dispatcher **尚未实现**。另外 find-only 已强化为能力层独立 `.findThemes` scope，不能升级 apply。停止/离开清理旧按钮，持久快照仍可通过显式撤销命令恢复。未执行 Apple 编译或 XCTest。
+
 ## 交付边界
 
 基线 `c0458b693d31b374cc8bb8bc2d8fb4ca5d8ad8d0`，分支 `agent/appearance-tools`，独立 worktree `appearance-tools`。没有改 integration、readonly-tools 或任何 agent-tool-loop 工作树，没有修改 CI/审计、推送、启动 workflow、产出 IPA 或改变设备当前外观。
