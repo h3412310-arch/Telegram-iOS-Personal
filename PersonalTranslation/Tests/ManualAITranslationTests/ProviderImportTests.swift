@@ -56,7 +56,9 @@ final class ProviderImportTests: XCTestCase {
 
     private func json(_ object: Any) throws -> Data { try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) }
     private func provider(_ wire: ImportedProtocol = .codex) -> ImportedProvider {
-        ImportedProvider(id: UUID().uuidString, name: "合成供应商", endpoint: wire == .codex ? ProviderImport.codexBase : "https://synthetic.invalid/v1/responses", wire: wire, models: ["synthetic-model"], selectedModel: "synthetic-model")
+        let p = ImportedProvider(id: UUID().uuidString, name: "合成供应商", endpoint: wire == .codex ? ProviderImport.codexBase : "https://synthetic.invalid/v1/responses", wire: wire, models: ["synthetic-model"], selectedModel: "synthetic-model")
+        ImportedCredentialRegistry.activate(p)
+        return p
     }
     private var secret: ImportedSecret { ImportedSecret(access: "synthetic-access-token", refresh: "synthetic-refresh-token", account: "synthetic-account") }
     func testCodexAuthModesAndUnknownAuthoritiesFailClosed() throws {
@@ -263,6 +265,46 @@ final class ProviderImportTests: XCTestCase {
         XCTAssertEqual(try ImportedVault.read(p).access, secret.access)
         XCTAssertEqual(try ImportedVault.read(p).refresh, secret.refresh)
         XCTAssertFalse(ChatGPTServices.authorization.diagnostics.snapshot().contains("synthetic-id-token-not-access"))
+    }
+    func testCrossClientRefreshRequiresSameSessionAndRevision() async throws {
+        let p = provider(), first = RaceMock(), second = RaceMock()
+        defer { try? ImportedVault.item(p).clear() }
+        try ImportedVault.save(secret, provider: p)
+        first.payload = try json(["access_token": "synthetic-old-refresh-access", "refresh_token": "synthetic-old-refresh-token", "token_type": "Bearer"])
+        second.payload = try json(["access_token": "synthetic-new-session-access", "refresh_token": "synthetic-new-session-token", "token_type": "Bearer"])
+        let oldClient = CodexImportedClient(transport: first), newClient = CodexImportedClient(transport: second)
+        let started = expectation(description: "old refresh suspended")
+        first.onSend = { started.fulfill() }
+        let old = Task { try await oldClient.refresh(p, confirmed: true) }
+        await fulfillment(of: [started], timeout: 2)
+        ImportedCredentialRegistry.invalidate(p)
+        try ImportedVault.item(p).clear()
+        ImportedCredentialRegistry.activate(p)
+        var replacement = secret; replacement.access = "synthetic-replacement-access"; replacement.refresh = "synthetic-replacement-refresh"
+        try ImportedVault.save(replacement, provider: p)
+        first.resume()
+        do { try await old.value; XCTFail("deleted session must not commit") }
+        catch { XCTAssertEqual(error as? ImportedCredentialFailure, .staleSession) }
+        XCTAssertEqual(try ImportedVault.read(p).access, replacement.access)
+        XCTAssertEqual(try ImportedVault.read(p).refresh, replacement.refresh)
+        try await newClient.refresh(p, confirmed: true)
+        XCTAssertEqual(try ImportedVault.read(p).access, "synthetic-new-session-access")
+        XCTAssertEqual(try ImportedVault.read(p).refresh, "synthetic-new-session-token")
+        let duplicate = Task { try await CodexImportedClient(transport: second).refresh(p, confirmed: true) }
+        second.payload = try json(["access_token": "synthetic-must-not-replace", "token_type": "Bearer"])
+        let overlap = expectation(description: "second refresh suspended")
+        second.onSend = { overlap.fulfill() }
+        let held = Task { try await newClient.refresh(p, confirmed: true) }
+        await fulfillment(of: [overlap], timeout: 2)
+        do { try await duplicate.value; XCTFail("same incarnation cannot refresh twice") }
+        catch { XCTAssertEqual(error as? ImportedCredentialFailure, .refreshInProgress) }
+        second.resume()
+        try await held.value
+        XCTAssertEqual(try ImportedVault.read(p).access, "synthetic-must-not-replace")
+        let logs = ChatGPTServices.authorization.diagnostics.snapshot()
+        for secretValue in ["synthetic-old-refresh-access", "synthetic-new-session-token", "synthetic-replacement-refresh", "synthetic-must-not-replace"] {
+            XCTAssertFalse(logs.contains(secretValue))
+        }
     }
     func testResponsesCompletionAndTruncationAreNotConfused() throws {
         let valid: [String: Any] = ["status": "completed", "output": [["type": "message", "content": [["type": "output_text", "text": "合成译文"]]]]]

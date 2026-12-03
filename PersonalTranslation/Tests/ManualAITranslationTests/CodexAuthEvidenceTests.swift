@@ -17,7 +17,9 @@ final class CodexAuthEvidenceTests: XCTestCase {
         return "synthetic.\(body).signature"
     }
     private func provider() -> ImportedProvider {
-        ImportedProvider(id: UUID().uuidString, name: "合成", endpoint: ProviderImport.codexBase, wire: .codex, models: ["synthetic-model"], selectedModel: "synthetic-model")
+        let p = ImportedProvider(id: UUID().uuidString, name: "合成", endpoint: ProviderImport.codexBase, wire: .codex, models: ["synthetic-model"], selectedModel: "synthetic-model")
+        ImportedCredentialRegistry.activate(p)
+        return p
     }
     func testUnverifiedExpiryOnlyRestrictsAndNeverInfersIdentity() throws {
         let now = Date(timeIntervalSince1970: 1000)

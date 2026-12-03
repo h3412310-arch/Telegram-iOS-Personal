@@ -233,8 +233,58 @@ enum ImportedVault {
         guard let encoded = try item(p).read(), let data = Data(base64Encoded: encoded) else { throw ImportFailure.storage }
         return try JSONDecoder().decode(ImportedSecret.self, from: data)
     }
+    struct Snapshot {
+        let secret: ImportedSecret
+        let revision: Data
+    }
+    private static func query(_ p: ImportedProvider) throws -> [String: Any] {
+        guard let endpoint = URL(string: p.endpoint) else { throw ImportFailure.storage }
+        return [kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "org.personal.imported-provider." + p.id,
+                kSecAttrAccount as String: TranslationKeychain.boundAccount(endpoint),
+                kSecAttrSynchronizable as String: false]
+    }
+    static func snapshot(_ p: ImportedProvider) throws -> Snapshot {
+        var q = try query(p)
+        q[kSecReturnData as String] = true; q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+              let attributes = result as? [String: Any],
+              let value = attributes[kSecValueData as String] as? Data,
+              value.count <= 131072,
+              let data = Data(base64Encoded: value) else { throw ImportFailure.storage }
+        // Pre-revision records use the empty generic attribute. A platform that
+        // cannot match that legacy attribute fails closed (re-import), never upserts.
+        return Snapshot(secret: try JSONDecoder().decode(ImportedSecret.self, from: data),
+                        revision: attributes[kSecAttrGeneric as String] as? Data ?? Data())
+    }
+    private static func attributes(_ secret: ImportedSecret) throws -> [String: Any] {
+        let value = try JSONEncoder().encode(secret).base64EncodedString()
+        guard value.utf8.count <= 131072 else { throw ImportFailure.storage }
+        return [kSecValueData as String: Data(value.utf8),
+                kSecAttrGeneric as String: Data(UUID().uuidString.utf8),
+                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+    }
     static func save(_ secret: ImportedSecret, provider: ImportedProvider) throws {
-        try item(provider).save(JSONEncoder().encode(secret).base64EncodedString())
+        let q = try query(provider), attrs = try attributes(secret)
+        let status = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var addition = q; attrs.forEach { addition[$0.key] = $0.value }
+            guard SecItemAdd(addition as CFDictionary, nil) == errSecSuccess else { throw ImportFailure.storage }
+        } else if status != errSecSuccess { throw ImportFailure.storage }
+        // Renew only after the write succeeds. A failed save must leave the old
+        // session and revision eligible for a later explicit retry.
+        if try? snapshot(provider) != nil { ImportedCredentialRegistry.renew(provider) }
+    }
+    static func commit(_ secret: ImportedSecret, provider: ImportedProvider, snapshot: Snapshot) throws {
+        var q = try query(provider)
+        q[kSecAttrGeneric as String] = snapshot.revision
+        // CAS: searchable opaque revision and full token tuple update in ONE
+        // Keychain operation. NEVER SecItemAdd here, including on not-found.
+        let status = SecItemUpdate(q as CFDictionary, try attributes(secret) as CFDictionary)
+        if status == errSecItemNotFound { throw ImportedCredentialFailure.staleSession }
+        guard status == errSecSuccess else { throw ImportFailure.storage }
     }
 }
 
@@ -246,10 +296,12 @@ enum ImportedVault {
         providers = []
         if let data = UserDefaults.standard.data(forKey: Self.key), data.count <= 524288,
            let saved = try? JSONDecoder().decode([ImportedProvider].self, from: data), saved.count <= 64 { providers = saved }
+        ImportedCredentialRegistry.reconcile(providers)
     }
     func accept(_ preview: ImportPreview) throws {
         let combined = providers + preview.providers.map(\.metadata)
-        guard combined.count <= 64, combined.reduce(0, { $0 + $1.models.count }) <= 2048,
+        guard Set(combined.map(\.id)).count == combined.count,
+              combined.count <= 64, combined.reduce(0, { $0 + $1.models.count }) <= 2048,
               try JSONEncoder().encode(combined).count <= 524288 else { throw ImportFailure.storage }
         var saved: [ImportedProvider] = []
         do {
@@ -259,13 +311,26 @@ enum ImportedVault {
             throw ImportFailure.storage
         }
         providers += saved; persist()
+        for entry in saved { ImportedCredentialRegistry.activate(entry) }
     }
     func update(_ provider: ImportedProvider) {
         guard let i = providers.firstIndex(where: { $0.id == provider.id }) else { return }
+        let old = providers[i]
+        if old.endpoint != provider.endpoint || old.wire != provider.wire {
+            // Clear old binding before activating another endpoint. Even if the
+            // device is locked, the old registry incarnation stays invalidated.
+            try? ImportedVault.item(old).clear()
+            ImportedCredentialRegistry.invalidate(old)
+        }
         providers[i] = provider; persist()
+        ImportedCredentialRegistry.activate(provider)
     }
     func remove(_ provider: ImportedProvider) throws {
-        try ImportedVault.item(provider).clear(); providers.removeAll { $0.id == provider.id }; persist()
+        guard let current = providers.first(where: { $0.id == provider.id }),
+              current.endpoint == provider.endpoint, current.wire == provider.wire else { return }
+        try ImportedVault.item(current).clear()
+        ImportedCredentialRegistry.invalidate(current)
+        providers.removeAll { $0.id == current.id }; persist()
     }
     private func persist() { if let data = try? JSONEncoder().encode(providers) { UserDefaults.standard.set(data, forKey: Self.key) } }
 }

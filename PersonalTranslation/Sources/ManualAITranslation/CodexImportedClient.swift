@@ -106,8 +106,11 @@ actor CodexImportedClient {
         guard inFlight.insert(p.id).inserted else { throw TranslationFailure.invalidConfiguration }
         defer { inFlight.remove(p.id) }
         ChatGPTServices.authorization.diagnostics.record(.importedRefreshStart)
+        let lease: ImportedRefreshSessions.Lease
+        do { lease = try await ImportedRefreshSessions.shared.begin(p) }
+        catch { recordFailure(error); throw error }
         do {
-            var secret = try ImportedVault.read(p)
+            var secret = lease.snapshot.secret
             guard let refresh = secret.refresh, ProviderImport.printable(refresh) else { throw TranslationFailure.missingKey }
             var r = URLRequest(url: URL(string: "https://auth.openai.com/oauth/token")!)
             r.httpMethod = "POST"; r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -130,11 +133,14 @@ actor CodexImportedClient {
                 guard let kind = value as? String, kind.lowercased() == "bearer" else { throw TranslationFailure.invalidResponse }
             }
             secret.access = access
-            try ImportedVault.save(secret, provider: p)
+            try Task.checkCancellation()
+            try await ImportedRefreshSessions.shared.commit(secret, lease: lease)
             SIWCImportedAuthDiagnostics.shared.record(.refreshSaved, endpoint: .oauthRefresh,
                 source: secret.credentialSource ?? .legacy, expiry: secret.expiryState(), refreshPresent: secret.refresh != nil)
             ChatGPTServices.authorization.diagnostics.record(.importedRefreshSaved)
+            await ImportedRefreshSessions.shared.end(lease)
         } catch {
+            await ImportedRefreshSessions.shared.end(lease)
             recordFailure(error); throw error
         }
     }

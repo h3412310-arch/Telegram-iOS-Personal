@@ -36,7 +36,7 @@ class AuthSourceContracts(unittest.TestCase):
     def test_new_expiry_never_inherits_old_token_expiry(self):
         refresh = CLIENT[CLIENT.index('    func refresh('):CLIENT.index('    func translate(')]
         self.assertIn('secret.expiresAt = nil', refresh)
-        self.assertLess(refresh.index('secret.access = access'), refresh.index('ImportedVault.save(secret, provider: p)'))
+        self.assertLess(refresh.index('secret.access = access'), refresh.index('ImportedRefreshSessions.shared.commit(secret, lease: lease)'))
         self.assertIn('testRefreshWithoutExpiresInStillGuardsReplacementJWTExpiry', TESTS)
         self.assertIn('testAlreadySavedAuthJSONWithoutExpiresAtCannotSendExpiredAccess', TESTS)
 
