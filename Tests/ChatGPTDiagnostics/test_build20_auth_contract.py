@@ -73,7 +73,7 @@ class AuthSourceContracts(unittest.TestCase):
         for assertion in ['mock.requests.isEmpty', 'mock.requests.count, 1', 'mock.requests.count, 2',
                           'private-server-message', 'code=invalid_grant', 'source=kelivo']:
             self.assertIn(assertion, TESTS)
-        self.assertIn('as CodexAuthorizationFailure', (MANUAL / 'AssistantChatService.swift').read_text())
+        self.assertIn('as CodexAuthorizationFailure', (MANUAL / 'SensitiveText.swift').read_text())
         self.assertIn('catch let failure as CodexAuthorizationFailure', (MANUAL / 'ImportedProvidersView.swift').read_text())
 
 if __name__ == '__main__':

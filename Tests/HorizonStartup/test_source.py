@@ -94,10 +94,10 @@ assert '.suffix(256)' in horizon
 assert 'horizonSafeStartupPhases(input).map' in horizon
 assert 'group-v1:' in startup and 'pin.hasPrefix("group-v1:")' in horizon
 assert 'deleteMessages' not in native_settings and 'clearHistory' not in native_settings
-assert '打开 AI 助手' in native_settings and '手动 API Key 翻译设置' not in native_settings and 'ChatGPT 官方登录与翻译' not in native_settings
+assert '打开 AI 助手' not in native_settings and 'AI 翻译授权' in native_settings and '手动 API Key 翻译设置' not in native_settings and 'ChatGPT 官方登录与翻译' not in native_settings
 manual_action = native_settings.split('case 31:', 1)[1].split('default:', 1)[0]
-assert 'openAssistant?()' in manual_action
-assert 'controller?.push(AIAssistantNativeController(context: context))' in native_settings
+assert 'AITranslationSettingsPresentation.controller()' in manual_action
+assert 'AIAssistantNativeController' not in native_settings
 assert 'presentImpl' not in native_settings
 # Run the actual production Swift sanitizer on the macOS CI host, not a Python reimplementation.
 start = horizon.index('func horizonSafeStartupPhases(')

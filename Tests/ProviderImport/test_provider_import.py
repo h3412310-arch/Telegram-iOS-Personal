@@ -29,7 +29,7 @@ class ProviderImportSourceTests(unittest.TestCase):
   for pin in ['UIDocumentPickerViewController(forOpeningContentTypes: [.json, .zip], asCopy: true)', 'securityScoped' if False else 'startAccessingSecurityScopedResource','尚未保存','确认本机保存','store.accept(pending)','ForEach(store.providers)','provider.selectedModel = model','ChatGPTDiagnosticsView','preview = nil']:
    self.assertIn(pin,s)
   p=(S/'Presentation.swift').read_text()
-  self.assertIn('AIAssistantSettingsView',p)
+  self.assertIn('AITranslationSettingsView',p)
   self.assertIn('ImportedProvidersView()',p)
   self.assertNotIn('ManualTranslationView',p)
  def test_native_copy_reader_stage_and_privacy_contract(self):

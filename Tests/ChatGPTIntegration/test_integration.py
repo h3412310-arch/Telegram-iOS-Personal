@@ -13,9 +13,8 @@ assert 'ManualTranslationPresentation' not in menu
 assert 'ChatGPTTranslationPresentation.settingsController()' not in page
 assert 'case 33:' not in page
 manual_action = page.split('case 31:', 1)[1].split('default:', 1)[0]
-assert 'openAssistant?()' in manual_action
-assert 'controller?.push(AIAssistantNativeController(context: context))' in page
-assert 'UIHostingController' not in manual_action, 'Main assistant entry must use Telegram navigation, not a configuration modal'
+assert 'AITranslationSettingsPresentation.controller()' in manual_action
+assert 'AIAssistantNativeController' not in page and 'openAssistant' not in page and '打开 AI 助手' not in page
 assert 'presentImpl' not in page, 'unused settings presenter must not be retained'
 assert 'ChatGPT 官方登录与翻译（实验性）' not in page
 for build in ['submodules/SettingsUI/BUILD', 'submodules/TelegramUI/BUILD']:
@@ -61,8 +60,8 @@ manual = read('PersonalTranslation/Sources/ManualAITranslation/Presentation.swif
 policy = read('PersonalTranslation/Sources/ManualAITranslation/Translation.swift')
 for retired in ['ManualTranslationView', 'ManualTranslationSettingsView', 'API 翻译设置', '开启手动外部翻译']:
     assert retired not in manual
-assert 'AIAssistantSettingsView' in manual and 'ImportedProvidersView()' in manual
-assert '网络外观工具尚未实现' in manual
+assert 'AITranslationSettingsView' in manual and 'ImportedProvidersView()' in manual
+assert 'AIAssistantSettingsView' not in manual
 for required in ['parts.query == nil', 'parts.user == nil', 'parts.fragment == nil', 'SHA256.hash', 'endpoint.absoluteString', 'kSecAttrAccessibleWhenUnlockedThisDeviceOnly', 'kSecAttrSynchronizable as String: false', 'apiTranslationFailed', 'apiTranslationHTTP']:
     assert required in policy
 assert 'completionHandler(nil)' in policy

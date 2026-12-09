@@ -36,15 +36,15 @@ import ChatGPTTranslation
                     Button("丢弃预览", role: .cancel) { preview = nil }
                 }
             }
-            Section(header: Text("助手供应商与模型")) {
-                Picker("助手供应商", selection: $active) {
-                    Text("未选择助手供应商").tag("")
+            Section(header: Text("翻译供应商与模型")) {
+                Picker("翻译供应商", selection: $active) {
+                    Text("未选择翻译供应商").tag("")
                     ForEach(store.providers) { Text($0.name).tag($0.id) }
                 }
                 ForEach(store.providers) { p in
                     NavigationLink(p.name) { ImportedProviderDetail(store: store, provider: p) }
                 }
-                Text("每个助手供应商分别保存模型选择；不会自动切换、付费兜底、重试或外发聊天历史。API 可能计费，Codex 可能消耗计划额度。")
+                Text("每个翻译供应商分别保存模型选择；不会自动切换、付费兜底、重试或外发聊天历史。API 可能计费，Codex 可能消耗计划额度。")
             }
             Section(header: Text("统一安全诊断")) {
                 NavigationLink("查看 / 复制 / 导出诊断日志") { ChatGPTDiagnosticsView(diagnostics: ChatGPTServices.authorization.diagnostics) }

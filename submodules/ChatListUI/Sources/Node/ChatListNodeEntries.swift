@@ -19,7 +19,6 @@ enum ChatListNodeEntryId: Hashable {
     case Notice
     case additionalCategory(Int)
     case TopPeer(EnginePeer.Id)
-    case LocalAssistant(LocalAssistantIdentity)
 }
 
 enum ChatListNodeEntrySortIndex: Comparable {
@@ -28,7 +27,6 @@ enum ChatListNodeEntrySortIndex: Comparable {
     case sectionHeader
     case contact(id: EnginePeer.Id, presence: EnginePeer.Presence)
     case topPeer(Int)
-    case localAssistant
     
     static func <(lhs: ChatListNodeEntrySortIndex, rhs: ChatListNodeEntrySortIndex) -> Bool {
         switch lhs {
@@ -36,8 +34,6 @@ enum ChatListNodeEntrySortIndex: Comparable {
             switch rhs {
             case let .index(rhsIndex):
                 return lhsIndex < rhsIndex
-            case .localAssistant:
-                return lhsIndex < .chatList(.absoluteUpperBound)
             case .additionalCategory:
                 return false
             case .topPeer:
@@ -51,8 +47,6 @@ enum ChatListNodeEntrySortIndex: Comparable {
             switch rhs {
             case let .additionalCategory(rhsIndex):
                 return lhsIndex < rhsIndex
-            case .localAssistant:
-                return true
             case .topPeer:
                 return true
             case .index:
@@ -68,25 +62,14 @@ enum ChatListNodeEntrySortIndex: Comparable {
                 return false
             case let .topPeer(rhsIndex):
                 return lhsIndex < rhsIndex
-            case .index, .sectionHeader, .contact, .localAssistant:
+            case .index, .sectionHeader, .contact:
                 return true
             }
         case .sectionHeader:
             switch rhs {
-            case .additionalCategory, .topPeer, .index, .sectionHeader, .localAssistant:
+            case .additionalCategory, .topPeer, .index, .sectionHeader:
                 return false
             case .contact:
-                return true
-            }
-        case .localAssistant:
-            switch rhs {
-            case .localAssistant, .additionalCategory, .topPeer:
-                return false
-            case let .index(index):
-                // Header (and any UI intro above it) stays above the local row;
-                // every real cloud dialog stays below. No cloud pin index is owned.
-                return index >= .chatList(.absoluteUpperBound)
-            case .sectionHeader, .contact:
                 return true
             }
         case let .contact(lhsId, lhsPresense):
@@ -450,7 +433,6 @@ enum ChatListNodeEntry: Comparable, Identifiable {
     case SectionHeader(presentationData: ChatListPresentationData, displayHide: Bool)
     case AdditionalCategory(index: Int, id: Int, title: String, image: UIImage?, appearance: ChatListNodeAdditionalCategory.Appearance, selected: Bool, presentationData: ChatListPresentationData)
     case TopPeer(index: Int, peer: EnginePeer)
-    case LocalAssistant(identity: LocalAssistantIdentity, presentationData: ChatListPresentationData, enabled: Bool)
     
     var sortIndex: ChatListNodeEntrySortIndex {
         switch self {
@@ -474,8 +456,6 @@ enum ChatListNodeEntry: Comparable, Identifiable {
             return .additionalCategory(index)
         case let .TopPeer(index, _):
             return .topPeer(index)
-        case .LocalAssistant:
-            return .localAssistant
         }
     }
     
@@ -509,8 +489,6 @@ enum ChatListNodeEntry: Comparable, Identifiable {
             return .additionalCategory(id)
         case let .TopPeer(_, peer):
             return .TopPeer(peer.id)
-        case let .LocalAssistant(identity, _, _):
-            return .LocalAssistant(identity)
         }
     }
     
@@ -520,11 +498,6 @@ enum ChatListNodeEntry: Comparable, Identifiable {
     
     static func ==(lhs: ChatListNodeEntry, rhs: ChatListNodeEntry) -> Bool {
         switch lhs {
-            case let .LocalAssistant(lhsId, lhsData, lhsEnabled):
-                if case let .LocalAssistant(rhsId, rhsData, rhsEnabled) = rhs {
-                    return lhsId == rhsId && lhsData === rhsData && lhsEnabled == rhsEnabled
-                }
-                return false
             case .HeaderEntry:
                 if case .HeaderEntry = rhs {
                     return true
@@ -1065,23 +1038,4 @@ func chatListSideListAllThreadsEntry(entries: [ChatListNodeEntry], parentPeer: E
     data.storyState = nil
     data.isSideListAllThreadsItem = true
     return .PeerEntry(data)
-}
-
-/// Stable merge without sorting/mutating any cloud row or its pinning index.
-/// Also removes stale/duplicate assistant entries if a caller reuses an old view.
-func chatListEntriesWithLocalAssistant(_ entries: [ChatListNodeEntry], identity: LocalAssistantIdentity, presentationData: ChatListPresentationData, visible: Bool, enabled: Bool) -> [ChatListNodeEntry] {
-    var result = entries.filter { entry in
-        if case .LocalAssistant = entry { return false }
-        return true
-    }
-    if visible {
-        let headerIndex = result.firstIndex(where: { entry in
-            if case .HeaderEntry = entry { return true }
-            return false
-        }) ?? result.endIndex
-        // ListView mapping reverses the ascending entry array: immediately before
-        // the header is the first real row, above Archive and existing cloud pins.
-        result.insert(.LocalAssistant(identity: identity, presentationData: presentationData, enabled: enabled), at: headerIndex)
-    }
-    return result
 }

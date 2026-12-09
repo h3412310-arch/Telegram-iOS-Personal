@@ -41,7 +41,7 @@ import UIKit
             text.backgroundColor = .secondarySystemBackground; text.layer.cornerRadius = 12
         }
         source.text = selection.text; source.accessibilityLabel = "本次选择的原文"
-        result.text = "尚未外发。此操作独立于 Telegram 官方翻译，不会加入助手聊天上下文。"
+        result.text = "尚未外发。此操作独立于 Telegram 官方翻译，不会保存到聊天。"
         service.font = .preferredFont(forTextStyle: .caption1); service.numberOfLines = 0
         targetButton.setTitle("目标语言：" + target, for: .normal)
         targetButton.addTarget(self, action: #selector(chooseTarget), for: .touchUpInside)
@@ -71,7 +71,7 @@ import UIKit
             service.text = "服务：\(p.name) · \(URL(string: p.endpoint)?.host ?? "")\n模型：\(p.selectedModel)\n仅本条原文 \(selection.text.utf8.count) UTF-8字节；API可能计费/Codex消耗计划额度。"
             translate.isEnabled = true
         } else {
-            service.text = "未选择模型。请到小飞机 → AI助手 → 授权，在唯一供应商管理入口导入并选择。"
+            service.text = "未选择模型。请到小飞机 → AI 翻译授权，在唯一供应商管理入口导入并选择。"
             translate.isEnabled = false
         }
     }
@@ -104,7 +104,7 @@ import UIKit
                     try Task.checkCancellation(); self?.result.text = text
                 } catch {
                     guard !Task.isCancelled else { return }
-                    self?.result.text = AssistantChatService.safeFailure(error)
+                    self?.result.text = SensitiveText.translationFailure(error)
                 }
                 self?.requestTask = nil; self?.translate.setTitle("同意本次外发并翻译…", for: .normal); self?.targetButton.isEnabled = true
             }

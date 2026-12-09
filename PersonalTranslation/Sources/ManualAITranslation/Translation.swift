@@ -35,7 +35,7 @@ public struct TranslationSelection {
         guard !isSecretChat && !isProtected && !isEphemeral && !isSensitiveServiceMessage else { throw TranslationFailure.blocked }
         // Defense in depth for obvious copied/forwarded credential notices; never log the text.
         // This heuristic is not proof that other text is safe; callers must retain source flags.
-        guard !AssistantRequest.containsSensitiveText(text) else { throw TranslationFailure.blocked }
+        guard !SensitiveText.contains(text) else { throw TranslationFailure.blocked }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TranslationFailure.emptyText }
         guard text.count <= 12_000 && text.utf8.count <= 48_000 else { throw TranslationFailure.textTooLong }
     }
