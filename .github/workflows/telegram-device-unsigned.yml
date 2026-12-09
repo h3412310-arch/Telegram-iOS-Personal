@@ -9,7 +9,7 @@ on:
       build_number:
         description: Monotonically increasing build number (18 or greater)
         required: true
-        default: '20'
+        default: '23'
         type: string
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
           python3 - <<'PY'
           import os,re
           assert re.fullmatch(r'[0-9a-f]{40}',os.environ['SOURCE_SHA'])
-          assert os.environ['SOURCE_SHA']=='caceef3b299c2e2b20c42a6d272b0f3cd47b803b', 'Unreviewed source requires workflow pin review'
+          assert os.environ['SOURCE_SHA']=='21e42c738c040c230406ae57766815139c587a8f', 'Unreviewed source requires workflow pin review'
           assert re.fullmatch(r'[1-9][0-9]*',os.environ['BUILD_NUMBER'])
           assert 18<=int(os.environ['BUILD_NUMBER'])<2147483647
           PY
@@ -44,19 +44,20 @@ jobs:
         run: |
           python3 - <<'PY'
           import ast,hashlib,pathlib,re,subprocess,os
-          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip() == 'caceef3b299c2e2b20c42a6d272b0f3cd47b803b'
-          assert subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip() == 'fc8db07d84567963b855d2874dfae8b0f530a440'
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip() == '21e42c738c040c230406ae57766815139c587a8f'
+          assert subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip() == 'ed0cd73b1ad0c4bd47445f36cf5a0d2a838330e5'
           p=pathlib.Path('ci/codemagic-device-unsigned.sh')
           original=p.read_text()
-          assert hashlib.sha256(p.read_bytes()).hexdigest() == '87687dcf636338f03279c16c5827e8ed9d9a59780daa4e48507f9ff9488058de'
+          assert hashlib.sha256(p.read_bytes()).hexdigest() == '0d5cac92293bb6792db27a9262c3a3c25df54c801876ece21f190beb7e76a11c'
           pins=ast.literal_eval(re.search(r'reviewed = (\{.*?\n\})',original,re.S)[1])
-          assert len(pins)==122
+          assert len(pins)==75
           for path,digest in pins.items():
               assert hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()==digest,path
-          # The fixed source adds exactly this workflow to the ancestor's .github.
-          # Review its exact digest, not a wildcard path exemption. No app changes.
-          workflow='.github/workflows/assistant-component-preflight.yml'
-          digest='3ebc9db28ef6635e96923ac63676d310212b7c65f19ce7101f27550eac2581e4'
+          # The source commit (AI assistant removed) contains exactly the previous revision
+          # of this dispatch workflow under .github. Review that exact digest (not this
+          # file's own revision, avoiding a self-hash cycle); no wildcard path exemption.
+          workflow='.github/workflows/telegram-device-unsigned.yml'
+          digest='97f51b4ccc1795f1b07fb3c26020df8f5ce7fd58f982468fd81e85d856869232'
           assert hashlib.sha256(pathlib.Path(workflow).read_bytes()).hexdigest()==digest
           anchor="assert set(changed)<= "
           assert original.count(anchor)==1
@@ -65,7 +66,7 @@ jobs:
           # Execute a temporary copy only: original source and its 122 pins stay untouched.
           target=pathlib.Path(os.environ['RUNNER_TEMP'])/'reviewed-device-unsigned.sh'
           target.write_text(prepared)
-          print('SOURCE GATE PASS: exact preflight SHA/tree; 122 pins; one exact workflow digest added to temporary gate; ancestor/resource/Metal/signing protection unchanged')
+          print('SOURCE GATE PASS: exact assistant-removed SHA/tree; 75 pins; one exact workflow digest added to temporary gate; ancestor/resource/Metal/signing protection unchanged')
           PY
       - name: Select exact Xcode 27.1
         run: |
